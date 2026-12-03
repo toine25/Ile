@@ -46,11 +46,11 @@ function volcanoHeight(x, z) {
     const u = dv / cr;
     return H - 42 * (1 - u * u) * (1 - u * u * 0.3);
   }
-  const s = smoothstep(cr, 380, dv);
+  const s = Math.min(1, (dv - cr) / (400 - cr));
   const ang = Math.atan2(z - VOLCANO.z, x - VOLCANO.x);
   const gullies = -7 * Math.abs(nRidge(Math.cos(ang) * 4 + dv * 0.004, Math.sin(ang) * 4)) * smoothstep(cr + 5, cr + 60, dv) * (1 - s);
   // Falls below the seabed far away so the blend never lifts the sea.
-  return H * Math.pow(1 - s, 1.75) - 90 * s * s * s + gullies;
+  return H * Math.pow(1 - s, 2.3) - 90 * s * s * s + gullies;
 }
 
 /** Analytic terrain height in metres (slow; use the heightfield at runtime). */
@@ -75,7 +75,7 @@ export function heightAt(x, z) {
     if (g.north > 0.2) h = Math.min(h, lerp(h, -8 - g.dc * 0.2, g.north * smoothstep(0, 6, g.dc)));
   }
   // Small surface detail everywhere on land.
-  h += 1.1 * nDetail(x / 18, z / 18) * smoothstep(1, 6, h);
+  h += 0.6 * nDetail(x / 22, z / 22) * smoothstep(1, 6, h);
   // Volcano cone blended over the land.
   h = smax(h, volcanoHeight(x, z), 18);
   // Waterfall pool and hot-spring basins.
