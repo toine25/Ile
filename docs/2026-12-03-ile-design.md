@@ -156,3 +156,42 @@ de la jungle · Le Baobab géant · L'Épave · La Pointe aux oiseaux · Les Sou
 - Les textes des fiches du carnet.
 - Placement précis des lieux et des espèces, tant qu'il respecte les zones ci-dessus.
 - Organisation du code et outils de construction.
+
+## 9. Deuxième version (demande du 3 décembre, « je te laisse toutes les permissions »)
+
+Tu as demandé : plus de détails sur le volcan ; des mouvements détaillés pour la marche, la
+nage et le corps humain (doigts, mains, pieds, tête, corps) ; une survie ; de quoi construire
+des villages (maison, cabane, feu de camp…). Les « non-objectifs » survie, artisanat et
+inventaire de la section 2 sont donc levés. Restent exclus : combat, ennemis, mort.
+
+**Mes choix (à corriger si besoin)**
+- **Personnage** : un explorateur aux proportions de film d'animation, un seul maillage animé
+  par un squelette d'environ 50 os : visage (yeux qui clignent et regardent, mâchoire),
+  mains à cinq doigts articulés, pieds avec orteils, queue de cheval et sac qui suivent les
+  mouvements. Pieds posés au sol par cinématique inverse (pentes, marches), cycle de marche
+  et de course avec talon-pointe, balancier des bras, rotation du bassin, respiration au
+  repos, regard qui suit ce qui l'entoure, saut avec appel et réception, traces de pas dans
+  le sable, éclaboussures. Trois nages : sur place (bras qui godillent), brasse, crawl avec
+  respiration sur le côté. Gestes pour la survie : ramasser, cueillir en hauteur, couper,
+  boire dans ses mains, manger, construire au marteau, s'asseoir près du feu, dormir.
+- **Volcan** : coulées de lave refroidie qui rougeoient la nuit, roche basaltique et scories
+  peintes, strates dans le cratère, crête déchiquetée, lac de lave qui bouillonne avec des
+  fontaines et des bombes, panache plus épais éclairé par-dessous la nuit, fumerolles
+  soufrées, et de petits grondements qui font trembler la caméra près du cratère.
+- **Survie douce** : trois jauges (faim, soif, énergie) qui baissent lentement (environ une
+  journée de jeu pour la soif, deux pour la faim). Vides, l'explorateur ralentit puis
+  s'évanouit et se réveille à son dernier abri ou sur la plage, sans rien perdre. On mange des
+  fruits (noix de coco, bananes, mangues, baies), on boit à la cascade, au ruisseau ou dans
+  une noix de coco, on dort dans un abri pour passer la nuit. Un « mode balade » dans le menu
+  coupe la survie pour ceux qui veulent seulement explorer.
+- **Ressources et artisanat** : branches, pierres, fibres, feuilles de palme au sol ; bûches
+  en coupant un arbre (il tombe, puis repousse quelques jours plus tard). Outils : hache de
+  pierre, gourde, torche, marteau.
+- **Construction** : un mode construction avec un aperçu fantôme vert ou rouge devant
+  l'explorateur, rotation, puis le bâtiment monte en quelques étapes pendant qu'il martèle.
+  Feu de camp, abri de palmes, cabane, maison sur pilotis, établi, potager, puits, clôture,
+  ponton, banc, torche plantée, tour de guet. Tout est sauvegardé ; les bâtiments arrêtent
+  l'explorateur et on peut entrer dans les maisons. Les villages naissent de ce qu'on pose.
+- **Arbres, 3e passe** (tes priorités) : plusieurs formes par espèce (jeune, vieux, penché),
+  un sous-bois de jungle plus dense (grandes feuilles, racines, lianes, fleurs), des feuilles
+  plus grandes et plus nettes de près.
