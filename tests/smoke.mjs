@@ -44,6 +44,27 @@ try {
   });
   console.log('centre pixel', px.join(','));
   for (const v of views) {
+    if (v.touch) {
+      // Two fingers at once: left joystick pushes forward, right finger drags to look.
+      const before = await page.evaluate(() => ({ p: [...window.__ile.player.pos], yaw: window.__ile.follow.yaw }));
+      const cdp = await ctx.newCDPSession(page);
+      const vw = page.viewportSize();
+      const L = { x: vw.width * 0.25, y: vw.height * 0.7 }, R = { x: vw.width * 0.75, y: vw.height * 0.5 };
+      const send = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts });
+      await send('touchStart', [{ x: L.x, y: L.y, id: 1 }]);
+      await send('touchStart', [{ x: L.x, y: L.y, id: 1 }, { x: R.x, y: R.y, id: 2 }]);
+      for (let i = 1; i <= 20; i++) {
+        await send('touchMove', [{ x: L.x, y: L.y - 3 * Math.min(i, 20), id: 1 }, { x: R.x + i * 4, y: R.y, id: 2 }]);
+        await page.waitForTimeout(60);
+      }
+      await page.waitForTimeout(800);
+      await send('touchEnd', []);
+      const after = await page.evaluate(() => ({ p: [...window.__ile.player.pos], yaw: window.__ile.follow.yaw, sy: window.scrollY, zoom: window.visualViewport ? window.visualViewport.scale : 1 }));
+      const moved = Math.hypot(after.p[0] - before.p[0], after.p[2] - before.p[2]);
+      console.log('touch: moved', moved.toFixed(2), 'yaw delta', (after.yaw - before.yaw).toFixed(3), 'scrollY', after.sy, 'zoom', after.zoom);
+      if (moved < 1 || Math.abs(after.yaw - before.yaw) < 0.05 || after.sy !== 0 || after.zoom !== 1) { ok = false; console.log('TOUCH CHECK FAILED'); }
+      continue;
+    }
     if (v.eval) await page.evaluate(v.eval);
     await page.evaluate((v) => window.__ile.setView(v), v);
     await page.waitForTimeout(v.wait || 1200);

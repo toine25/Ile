@@ -56,3 +56,73 @@ vec3 applyFog(vec3 col, float dist) {
   return shoulder(mix(col, uFogColor, clamp(f, 0.0, 1.0)));
 }
 `;
+
+const TOON_VS = /* glsl */ `
+${COMMON_GLSL}
+varying vec3 vColor;
+varying vec3 vN;
+varying vec3 vWorld;
+void main() {
+  mat4 m = modelMatrix;
+  #ifdef USE_INSTANCING
+  m = m * instanceMatrix;
+  #endif
+  vec4 wp = m * vec4(position, 1.0);
+  vN = normalize(mat3(m) * normal);
+  vColor = color;
+  #ifdef USE_INSTANCING_COLOR
+  vColor *= instanceColor;
+  #endif
+  vWorld = wp.xyz;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}`;
+
+const TOON_FS = /* glsl */ `
+${COMMON_GLSL}
+uniform float uEmissive;
+varying vec3 vColor;
+varying vec3 vN;
+varying vec3 vWorld;
+void main() {
+  vec3 n = normalize(vN);
+  if (!gl_FrontFacing) n = -n;
+  vec3 V = normalize(cameraPosition - vWorld);
+  vec3 col = toonLight(vColor, n, 1.0);
+  float rim = pow(1.0 - max(dot(n, V), 0.0), 3.0);
+  col += (uSunColor * 0.35 + uSkyTop * 0.1) * rim * 0.45;
+  col = mix(col, vColor * 1.4, uEmissive);
+  gl_FragColor = vec4(applyFog(col, length(vWorld - cameraPosition)), 1.0);
+}`;
+
+/** Soft toon material for props, characters and animals (vertex colours, instancing-ready). */
+export function createToonMaterial(opts = {}) {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...U, uEmissive: { value: opts.emissive || 0 } },
+    vertexShader: TOON_VS,
+    fragmentShader: TOON_FS,
+    vertexColors: true,
+    side: opts.doubleSide ? THREE.DoubleSide : THREE.FrontSide,
+  });
+}
+
+const BLOB_FS = /* glsl */ `
+varying vec2 vUv;
+uniform float uOpacity;
+void main() {
+  float d = length(vUv - 0.5) * 2.0;
+  gl_FragColor = vec4(0.05, 0.08, 0.06, (1.0 - smoothstep(0.35, 1.0, d)) * uOpacity);
+}`;
+
+/** Soft round contact shadow. */
+export function createBlobShadow(radius = 0.6, opacity = 0.35) {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uOpacity: { value: opacity } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: BLOB_FS,
+    transparent: true,
+    depthWrite: false,
+  });
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2, radius * 2).rotateX(-Math.PI / 2), mat);
+  m.renderOrder = 2;
+  return m;
+}

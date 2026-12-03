@@ -1,56 +1,100 @@
 import * as THREE from 'three';
 import { QUALITY } from './config.js';
-import { buildHeightfield } from './world/terrain.js';
+import { buildHeightfield, sampleHeight } from './world/terrain.js';
 import { createTerrainMesh } from './world/terrainMesh.js';
 import { createSky, skyState, applySkyToUniforms } from './world/sky.js';
 import { createDayCycle } from './game/daycycle.js';
 import { U } from './world/shading.js';
-import { createOcean, makeHeightTexture } from './world/ocean.js';
+import { createOcean, makeHeightTexture, waveHeightAt } from './world/ocean.js';
+import { createPlayerState, stepPlayer } from './player/movement.js';
+import { createPlayerModel } from './player/model.js';
+import { createFollowCamera } from './player/camera.js';
+import { createInput } from './input.js';
 
 THREE.ColorManagement.enabled = false;
 
-const canvas = document.getElementById('c');
+const $ = (id) => document.getElementById(id);
+const canvas = $('c');
 const TEST = location.search.includes('test');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: TEST });
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+renderer.setClearColor(0x0b4f8a);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 5000);
 let quality = QUALITY.moyen;
 
+// World
 const hf = buildHeightfield();
-const terrain = createTerrainMesh(hf);
-scene.add(terrain);
+scene.add(createTerrainMesh(hf));
 const sky = createSky();
 scene.add(sky.group);
 const day = createDayCycle(0.3);
 const heightTex = makeHeightTexture(hf);
 const ocean = createOcean(hf, heightTex, quality.oceanRes);
 scene.add(ocean.mesh);
-renderer.setClearColor(0x0b4f8a);
 
-const view = { pos: new THREE.Vector3(-120, 140, 760), look: new THREE.Vector3(60, 40, 0) };
+// Player
+const env = {
+  height: (x, z) => sampleHeight(hf, x, z),
+  wave: (x, z, t) => waveHeightAt(x, z, t, Math.max(0, -sampleHeight(hf, x, z))),
+  t: 0,
+};
+function findSpawn() {
+  const th = Math.PI / 2 + 0.18; // south, a little west: facing the lagoon
+  const dx = Math.cos(th), dz = Math.sin(th);
+  let r = 50;
+  while (r < 700 && env.height(dx * r, dz * r) > 1.4) r += 2;
+  r -= 10;
+  return { x: dx * r, z: dz * r, yaw: Math.atan2(-dx, -dz) };
+}
+const spawn = findSpawn();
+const player = createPlayerState(spawn.x, spawn.z, env);
+const model = createPlayerModel();
+scene.add(model.group, model.shadow);
+const follow = createFollowCamera(camera);
+follow.yaw = spawn.yaw;
+player.yaw = spawn.yaw + Math.PI;
+const input = createInput(canvas, $('joy'), $('knob'));
+const bJump = $('bJump');
+bJump.addEventListener('pointerdown', (e) => { input.jump(); e.preventDefault(); e.stopPropagation(); });
 
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.pixelRatio));
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
+  camera.fov = w > h ? 55 : 68;
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
 resize();
 
-let last = performance.now(), t = 0;
+const free = { on: false, pos: new THREE.Vector3(), look: new THREE.Vector3() };
+const hud = $('hud'), hint = $('hint');
+let last = performance.now(), t = 0, hintTimer = 0;
+
 function frame(now) {
-  const dt = Math.min(0.1, (now - last) / 1000);
+  const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
   t += dt;
+  env.t = t;
   day.update(dt);
   const s = skyState(day.tod);
   applySkyToUniforms(s);
   U.uTime.value = t;
-  camera.position.copy(view.pos);
-  camera.lookAt(view.look);
+
+  const mv = input.move;
+  const inp = { mx: mv.x, mz: mv.y, run: input.run, jump: input.consumeJump() };
+  const look = input.consumeLook();
+  follow.look(look.dx, look.dy);
+  stepPlayer(player, inp, follow.yaw, dt, env);
+  model.animate(player, dt, env.height(player.pos[0], player.pos[2]));
+  if (free.on) { camera.position.copy(free.pos); camera.lookAt(free.look); }
+  else follow.update(player, inp, dt, env);
+
+  if (Math.hypot(mv.x, mv.y) > 0.1) { hintTimer += dt; if (hintTimer > 2) hint.style.opacity = '0'; }
+  hud.classList.toggle('idle', now - input.lastTouch > 6000 && !TEST);
+
   sky.update(s, camera.position, t);
   ocean.update(camera.position);
   renderer.render(scene, camera);
@@ -60,11 +104,16 @@ requestAnimationFrame(frame);
 
 window.__ile = {
   ready: true,
-  hf,
-  day,
-  setView({ pos, look, tod }) {
-    if (pos) view.pos.set(...pos);
-    if (look) view.look.set(...look);
-    if (tod !== undefined) day.tod = tod;
+  hf, day, player, follow,
+  setView(v) {
+    if (v.pos) { free.on = true; free.pos.set(...v.pos); free.look.set(...(v.look || [0, 0, 0])); }
+    if (v.player) {
+      free.on = false;
+      const p = createPlayerState(v.player[0], v.player[1], env);
+      Object.assign(player, p);
+    }
+    if (v.yaw !== undefined) { follow.yaw = v.yaw; player.yaw = v.yaw + Math.PI; }
+    if (v.pitch !== undefined) follow.pitch = v.pitch;
+    if (v.tod !== undefined) day.tod = v.tod;
   },
 };
