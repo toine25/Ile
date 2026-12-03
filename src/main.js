@@ -12,6 +12,8 @@ import { createFollowCamera } from './player/camera.js';
 import { createInput } from './input.js';
 import { scatter, createVegetation, createGrass, makeGrassMask } from './world/vegetation.js';
 import { createQualityMonitor } from './game/quality.js';
+import { buildColliders } from './world/colliders.js';
+import { createMinimap } from './ui/minimap.js';
 
 THREE.ColorManagement.enabled = false;
 
@@ -19,6 +21,7 @@ const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
 const canvas = $('c');
+const app = $('app');
 const startEl = $('start'), loadText = $('loadText'), loadBar = $('loadBar'), goEl = $('go');
 const hud = $('hud'), hint = $('hint'), fpsEl = $('fps');
 const tick = () => new Promise((r) => setTimeout(r, 20));
@@ -44,7 +47,9 @@ async function init() {
   const ocean = createOcean(hf, heightTex, quality.oceanRes);
   scene.add(ocean.mesh);
   await setLoad('Les forêts poussent…', 0.6);
-  const vegetation = createVegetation(scatter(SEED, quality.densityMul), hf, quality);
+  const items = scatter(SEED, quality.densityMul);
+  const vegetation = createVegetation(items, hf, quality);
+  const colliders = buildColliders(items);
   scene.add(vegetation.group);
   await setLoad('Les herbes ondulent…', 0.85);
   const grass = createGrass(hf, heightTex, makeGrassMask(hf), quality);
@@ -54,6 +59,7 @@ async function init() {
     height: (x, z) => sampleHeight(hf, x, z),
     wave: (x, z, t) => waveHeightAt(x, z, t, Math.max(0, -sampleHeight(hf, x, z))),
     t: 0,
+    colliders: (x, z) => colliders.query(x, z),
   };
   const spawn = findSpawn(env.height);
   const player = createPlayerState(spawn.x, spawn.z, env);
@@ -62,18 +68,51 @@ async function init() {
   const follow = createFollowCamera(camera);
   follow.yaw = spawn.yaw;
   player.yaw = spawn.yaw + Math.PI;
-  const input = createInput(canvas, $('joy'), $('knob'));
+  // Landscape always: in a portrait viewport the whole #app is turned 90° clockwise.
+  const view = { rotated: false, w: 1, h: 1 };
+  const toGame = (cx, cy) => (view.rotated ? { x: cy, y: window.innerWidth - cx } : { x: cx, y: cy });
+  const input = createInput(canvas, $('joy'), $('knob'), toGame, () => ({ w: view.w, h: view.h }));
   $('bJump').addEventListener('pointerdown', (e) => { input.jump(); e.preventDefault(); e.stopPropagation(); });
 
   function resize() {
-    const w = window.innerWidth, h = window.innerHeight;
+    const W = window.innerWidth, H = window.innerHeight;
+    view.rotated = H > W;
+    view.w = view.rotated ? H : W;
+    view.h = view.rotated ? W : H;
+    app.classList.toggle('rot', view.rotated);
+    app.style.width = `${view.w}px`;
+    app.style.height = `${view.h}px`;
+    app.style.transform = view.rotated ? `translateX(${W}px) rotate(90deg)` : 'none';
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.pixelRatio));
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    camera.fov = w > h ? 55 : 68;
+    renderer.setSize(view.w, view.h, false);
+    camera.aspect = view.w / view.h;
+    camera.fov = 58;
     camera.updateProjectionMatrix();
+    const ms = Math.round(Math.max(160, Math.min(view.h - 96, view.w - 60)));
+    mapCanvas.style.width = mapCanvas.style.height = `${ms}px`;
+    mapCanvas.width = mapCanvas.height = ms * 2;
+    if (mapOpen) minimap.drawFull(mapCanvas, player);
+    window.scrollTo(0, 0);
   }
+  // Minimap (top right) and the full map it opens.
+  const minimap = createMinimap(hf);
+  const mini = $('mini'), mapFull = $('mapFull'), mapCanvas = $('mapCanvas');
+  let mapOpen = false;
+  const setMap = (on) => {
+    mapOpen = on;
+    mapFull.classList.toggle('on', on);
+    if (on) minimap.drawFull(mapCanvas, player);
+  };
+  const tapMini = (e) => { e.preventDefault(); e.stopPropagation(); setMap(true); };
+  const tapFull = (e) => { e.preventDefault(); e.stopPropagation(); setMap(false); };
+  mini.addEventListener('touchstart', tapMini, { passive: false });
+  mini.addEventListener('mousedown', tapMini);
+  mapFull.addEventListener('touchstart', tapFull, { passive: false });
+  mapFull.addEventListener('mousedown', tapFull);
+  window.addEventListener('keydown', (e) => { if (e.code === 'KeyM') setMap(!mapOpen); else if (e.code === 'Escape') setMap(false); });
+
   window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', () => setTimeout(resize, 250));
   resize();
 
   function applyQuality(level) {
@@ -111,7 +150,7 @@ async function init() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { last = performance.now(); monitor.reset(); } });
 
   const free = { on: false, pos: new THREE.Vector3(), look: new THREE.Vector3() };
-  let last = performance.now(), t = 0, hintTimer = 0, fpsAcc = 0, fpsN = 0;
+  let last = performance.now(), t = 0, hintTimer = 0, fpsAcc = 0, fpsN = 0, miniT = 1, revealT = 1;
 
   function frame(now) {
     const raw = Math.max(0, (now - last) / 1000);
@@ -127,10 +166,11 @@ async function init() {
     applySkyToUniforms(s);
     U.uTime.value = t;
 
-    const mv = state === 'play' ? input.move : { x: 0, y: 0 };
-    const inp = { mx: mv.x, mz: mv.y, run: state === 'play' && input.run, jump: state === 'play' && input.consumeJump() };
+    const live = state === 'play' && !mapOpen;
+    const mv = live ? input.move : { x: 0, y: 0 };
+    const inp = { mx: mv.x, mz: mv.y, run: live && input.run, jump: live && input.consumeJump() };
     const look = input.consumeLook();
-    if (state === 'play') follow.look(look.dx, look.dy);
+    if (live) follow.look(look.dx, look.dy);
     stepPlayer(player, inp, follow.yaw, dt, env);
     model.animate(player, dt, env.height(player.pos[0], player.pos[2]));
 
@@ -153,6 +193,15 @@ async function init() {
     }
 
     if (Math.hypot(mv.x, mv.y) > 0.1) { hintTimer += dt; if (hintTimer > 2) hint.style.opacity = '0'; }
+    if (state === 'play') {
+      revealT += dt;
+      if (revealT > 0.5) {
+        revealT = 0;
+        if (minimap.reveal(player.pos[0], player.pos[2]) && mapOpen) minimap.drawFull(mapCanvas, player);
+      }
+      miniT += dt;
+      if (miniT > 1 / 30) { miniT = 0; minimap.draw(mini, player, follow.yaw, 200); }
+    }
     hud.classList.toggle('idle', state === 'play' && now - input.lastTouch > 6000 && !TEST);
 
     sky.update(s, camera.position, t);
@@ -170,7 +219,7 @@ async function init() {
 
   window.__ile = {
     ready: true,
-    hf, day, player, follow, monitor,
+    hf, day, player, follow, monitor, minimap, colliders, view, setMap,
     applyQuality,
     setView(v) {
       if (v.pos) { free.on = true; free.pos.set(...v.pos); free.look.set(...(v.look || [0, 0, 0])); }

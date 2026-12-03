@@ -5,6 +5,7 @@ export const MOVE = { walk: 4.5, run: 9, swim: 3, swimFast: 4.5, gravity: 25, ju
 export const SWIM_DEPTH = 1.1;   // ground deeper than this → swimming
 export const SWIM_OFFSET = 1.2;  // feet below the water surface while swimming
 export const LAVA_RADIUS = VOLCANO.craterRadius * 0.6;
+export const PLAYER_RADIUS = 0.35;
 
 function lerpAngle(a, b, t) {
   let d = b - a;
@@ -65,7 +66,23 @@ export function stepPlayer(s, input, camYaw, dt, env) {
     if (dv > 1e-3) { ex += (vx / dv) * push; ez += (vz / dv) * push; } else ex += push;
   }
 
-  const nx = x + (s.vel[0] + ex) * dt, nz = z + (s.vel[2] + ez) * dt;
+  let nx = x + (s.vel[0] + ex) * dt, nz = z + (s.vel[2] + ez) * dt;
+  // Solid trunks and rocks: push out along the contact normal so the player slides around them.
+  if (env.colliders && s.mode !== 'swim') {
+    for (let pass = 0; pass < 2; pass++) {
+      for (const c of env.colliders(nx, nz)) {
+        const ox = nx - c.x, oz = nz - c.z, min = c.r + PLAYER_RADIUS;
+        const d2 = ox * ox + oz * oz;
+        if (d2 >= min * min) continue;
+        const d = Math.sqrt(d2);
+        if (d < 1e-4) { nx = c.x + min; continue; }
+        nx = c.x + (ox / d) * min; nz = c.z + (oz / d) * min;
+        // Remove the velocity component pointing into the obstacle.
+        const vn = (s.vel[0] * ox + s.vel[2] * oz) / d;
+        if (vn < 0) { s.vel[0] -= (vn * ox) / d; s.vel[2] -= (vn * oz) / d; }
+      }
+    }
+  }
   s.speed = Math.hypot(s.vel[0], s.vel[2]);
   if (s.speed > 0.3) s.yaw = lerpAngle(s.yaw, Math.atan2(s.vel[0], s.vel[2]), 1 - Math.exp(-10 * dt));
 

@@ -69,6 +69,17 @@ export function scatter(seed, densityMul) {
   return out;
 }
 
+/**
+ * Height to stand a plant on: the lowest ground under its trunk, so nothing floats on a slope.
+ * height(x, z) gives the ground; it is a scatter item.
+ */
+export function plantBase(height, it) {
+  const r = (FLORA[it.type].collide || 0.2) * it.s * 0.8;
+  let y = height(it.x, it.z);
+  for (let a = 0; a < 8; a++) y = Math.min(y, height(it.x + Math.cos(a * Math.PI / 4) * r, it.z + Math.sin(a * Math.PI / 4) * r));
+  return y - (it.type === 'rocher' ? 0.35 * it.s : 0.1);
+}
+
 // ---- Rendering ---------------------------------------------------------------------------
 import * as THREE from 'three';
 import { U, COMMON_GLSL } from './shading.js';
@@ -148,8 +159,7 @@ export function createVegetation(items, hf, quality) {
     T.col = new Float32Array(n * 3);
     T.xz = new Float32Array(n * 2);
     T.list.forEach((it, i) => {
-      const sink = type === 'rocher' ? 0.35 * it.s : 0.1;
-      tr.set(it.x, sampleHeight(hf, it.x, it.z) - sink, it.z);
+      tr.set(it.x, plantBase((x, z) => sampleHeight(hf, x, z), it), it.z);
       q.setFromAxisAngle(up, it.r);
       sc.setScalar(it.s);
       m4.compose(tr, q, sc).toArray(T.mat, i * 16);

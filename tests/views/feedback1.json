@@ -1,0 +1,10 @@
+[
+  {"touch": true},
+  {"name": "7b-play", "wait": 1500},
+  {"mapTap": true, "name": "7b-map"},
+  {"check": "window.__ile.colliders.query(-214,90).some(c=>c.r>3)", "name": "baobab-collider"},
+  {"check": "(()=>{const p=window.__ile.player.pos;const d=Math.hypot(p[0]+214,p[2]-90);return {ok:d>3.9&&p[2]>90,d:+d.toFixed(2)};})()",
+   "name": "walk-into-baobab", "player": [-214, 102], "yaw": 0, "hold": "KeyW", "ms": 3500},
+  {"name": "7b-baobab", "wait": 600},
+  {"name": "7b-side", "eval": "(()=>{const I=window.__ile,p=I.player.pos;I.setView({pos:[p[0]+9,p[1]+3,p[2]+3],look:[p[0]-1,p[1]+1.5,p[2]-2]});})()", "wait": 700}
+]
