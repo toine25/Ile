@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { buildPlantGeometries, BLADE_TYPES, BLADE } from '../src/world/plants.js';
+import { buildPlantGeometries, BLADE_TYPES, BLADE, CARD, CARD_TYPES } from '../src/world/plants.js';
+import { CARD_CELLS } from '../src/world/leafTextures.js';
 
 const geos = buildPlantGeometries();
 const tris = (g) => g.attributes.position.count / 3;
@@ -34,10 +35,45 @@ describe('plant geometry', () => {
     expect(uvKinds(geos.cocotier.hi)).toContain(BLADE.palm);
     expect(uvKinds(geos.bananier.hi)).toContain(BLADE.banana);
     expect(uvKinds(geos.fougere.hi)).toContain(BLADE.fern);
+    const CUT = [BLADE.palm, BLADE.banana, BLADE.fern];
     for (const [type, { hi, lo }] of Object.entries(geos)) {
-      const cut = [...uvKinds(hi), ...(lo ? uvKinds(lo) : [])].some((k) => k >= 0);
+      const cut = [...uvKinds(hi), ...(lo ? uvKinds(lo) : [])].some((k) => CUT.includes(k));
       expect(cut, type).toBe(BLADE_TYPES.has(type));
     }
+  });
+
+  it('dresses the leafy crowns with painted leaf sprays, from the right part of the atlas', () => {
+    const want = { feuillu: CARD_CELLS.broad, hibiscus: CARD_CELLS.broad, acacia: CARD_CELLS.fine, baobab: CARD_CELLS.fine, pin: CARD_CELLS.needle, fromager: CARD_CELLS.tropical };
+    expect(Object.fromEntries(CARD_TYPES)).toEqual(want);
+    for (const [type, { cards }] of Object.entries(geos)) {
+      if (!(type in want)) { expect(cards, type).toBeNull(); continue; }
+      expect(tris(cards), type).toBeGreaterThanOrEqual(24);
+      expect(tris(cards), type).toBeLessThanOrEqual(300);
+      const u = cards.attributes.aUV.array, l = cards.attributes.aLeaf.array;
+      for (let i = 0; i < l.length; i++) {
+        const cell = Math.floor((u[i * 2] - CARD) / 2 + 1e-4);
+        expect(cell, `${type} cell`).toBe(want[type]);
+        expect(u[i * 2 + 1], `${type} v`).toBeGreaterThanOrEqual(0);
+        expect(u[i * 2 + 1], `${type} v`).toBeLessThanOrEqual(1);
+        expect(l[i], type).toBe(1);
+      }
+    }
+  });
+
+  it('wraps bark around the trunks, but keeps palm and banana stems smooth', () => {
+    const bark = (g) => { const u = g.attributes.aUV.array; let n = 0; for (let i = 0; i < u.length; i += 2) if (u[i] <= BLADE.bark && u[i] >= BLADE.bark - 1) n++; return n; };
+    for (const type of ['feuillu', 'fromager', 'acacia', 'pin', 'arbremort', 'baobab']) expect(bark(geos[type].hi), type).toBeGreaterThan(0);
+    for (const type of ['cocotier', 'bananier']) {
+      expect(bark(geos[type].hi), type).toBe(0);
+      expect(uvKinds(geos[type].hi), type).toContain(BLADE.smooth);
+    }
+  });
+
+  it('hangs lianas from the jungle giant', () => {
+    const g = geos.fromager.hi, p = g.attributes.position.array, l = g.attributes.aLeaf.array;
+    let hanging = 0;
+    for (let i = 0; i < l.length; i++) if (l[i] < 0.5 && Math.hypot(p[i * 3], p[i * 3 + 2]) > 3 && p[i * 3 + 1] > 1 && p[i * 3 + 1] < 11) hanging++;
+    expect(hanging).toBeGreaterThan(40);
   });
 
   it('marks rocks as stone so they get no bark', () => {

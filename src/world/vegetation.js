@@ -84,6 +84,7 @@ export function plantBase(height, it) {
 import * as THREE from 'three';
 import { U, COMMON_GLSL } from './shading.js';
 import { buildPlantGeometries, SWAY, BLADE_TYPES } from './plants.js';
+import { paintCards, paintCarpet, paintBark } from './leafTextures.js';
 import { sampleHeight } from './terrain.js';
 
 const VEG_VS = /* glsl */ `
@@ -97,6 +98,7 @@ varying vec3 vN;
 varying vec3 vWorld;
 varying float vLeaf;
 varying vec3 vLocal;
+varying vec3 vLN;
 varying vec2 vUV;
 void main() {
   mat4 m = modelMatrix * instanceMatrix;
@@ -120,19 +122,28 @@ void main() {
   // Local position, offset per plant so neighbours of one species don't share the same pattern.
   vLocal = position + vec3(origin.x, 0.0, origin.z) * 0.137;
   vUV = aUV;
+  vLN = normal;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }`;
 
-// Painted surfaces, all procedural: leaf clusters on the canopies, streaked bark with moss on top,
-// mottled stone, and leaf blades cut into leaflets (palm, fern) or torn (banana). Detail fades out
-// with distance so far trees stay calm and nothing shimmers.
+// Painted surfaces (textures painted in code, see leafTextures.js): a carpet of leaves over the canopy
+// clumps, leaf sprays on the cards at their edges, bark wrapped around trunks and branches, mottled
+// stone, and leaf blades cut into leaflets (palm, fern) or torn (banana). Detail fades out with
+// distance so far trees stay calm and nothing shimmers.
 const VEG_FS = /* glsl */ `
 ${COMMON_GLSL}
+uniform sampler2D uCarpet;
+uniform sampler2D uBark;
+#ifdef CARDS
+uniform sampler2D uCards;
+uniform vec2 uCardFade;
+#endif
 varying vec3 vColor;
 varying vec3 vN;
 varying vec3 vWorld;
 varying float vLeaf;
 varying vec3 vLocal;
+varying vec3 vLN;
 varying vec2 vUV;
 float hash13(vec3 p) {
   p = fract(p * 0.1031);
@@ -152,19 +163,46 @@ vec3 vegLight(vec3 albedo, vec3 n, float occl, float shift) {
   vec3 hemi = mix(uAmbient * 0.5, uAmbient * 0.78 + uSkyTop * 0.1, n.y * 0.5 + 0.5);
   return albedo * (hemi * occl + uSunColor * d * mix(0.75, 1.0, occl));
 }
+// Bark: light plates, dark furrows, pale lichen, and moss on the surfaces that face the sky.
+vec3 barkPaint(vec3 albedo, vec4 b, vec3 n, float near, out float occl) {
+  albedo *= mix(1.0, mix(0.45, 1.3, b.r), near);
+  albedo = mix(albedo, vec3(0.56, 0.58, 0.47) * (0.75 + 0.4 * b.r), b.b * 0.3 * near);
+  occl = mix(1.0, 0.72 + 0.28 * b.g, near);
+  float moss = smoothstep(0.35, 0.8, n.y) * smoothstep(0.45, 0.7, vnoise3(vLocal * 3.1 + 2.0));
+  return mix(albedo, vec3(0.3, 0.42, 0.16) * (0.8 + 0.4 * b.r), moss * 0.55 * near);
+}
 void main() {
   vec3 n = normalize(vN);
-  // Canopy leaves light the same from both sides (seen from below, the sprays at the crown's edge
-  // would otherwise turn dark); blades, bark and stone show their shaded back.
-  if (!gl_FrontFacing && !(vLeaf > 0.5 && vUV.x < 0.0)) n = -n;
+  float kindU = vUV.x;
   float dist = length(vWorld - cameraPosition);
-  float near = 1.0 - smoothstep(45.0, 150.0, dist);
   vec3 albedo = vColor;
   float shift = 0.0, occl = 1.0;
-  float kindU = vUV.x;
-#ifdef BLADES
+#ifdef CARDS
+  // A painted leaf spray from the atlas (2×2 cells). Its coverage is kept up in the smaller
+  // mipmaps, then the leaves thin out toward the distance where the tree swaps to its far model.
+  float cell = floor((kindU - 8.0) * 0.5 + 0.001);
+  float cu = clamp(kindU - 8.0 - cell * 2.0, 0.0, 1.0);
+  vec2 cuv = (vec2(mod(cell, 2.0), floor(cell * 0.5)) + vec2(cu, clamp(vUV.y, 0.0, 1.0)) * 0.996 + 0.002) * 0.5;
+  vec4 tc = texture2D(uCards, cuv);
+  vec2 tp = cuv * 512.0;
+  float mip = max(0.0, 0.5 * log2(max(dot(dFdx(tp), dFdx(tp)), dot(dFdy(tp), dFdy(tp)))));
+  float cut = mix(0.5, 1.02, smoothstep(uCardFade.x, uCardFade.y, dist));
+  // A card seen edge-on would show as a stray line: let it fade out as it turns away.
+  vec3 faceN = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+  cut += (1.0 - smoothstep(0.1, 0.35, abs(dot(faceN, normalize(cameraPosition - vWorld))))) * 0.55;
+  if (tc.a * (1.0 + mip * 0.3) < cut) discard;
+  albedo *= mix(0.5, 1.3, tc.r) * mix(vec3(0.95, 1.0, 1.05), vec3(1.1, 1.05, 0.84), tc.b);
+  albedo = mix(vec3(0.36, 0.27, 0.19) * (0.6 + tc.r), albedo, smoothstep(0.2, 0.8, tc.g));
+  occl = 0.85 + 0.15 * tc.r;
+  shift = (tc.r - 0.6) * 0.3;
+#else
+  // Canopy leaves light the same from both sides; blades, bark and stone show their shaded back.
+  bool canopy = vLeaf > 0.5 && kindU > -1.5 && kindU < -0.5;
+  if (!gl_FrontFacing && !canopy) n = -n;
+  float near = 1.0 - smoothstep(45.0, 150.0, dist);
   if (kindU >= 0.0) {
     float kind = floor(kindU * 0.5 + 0.001) * 2.0, s = kindU - kind, aw = abs(vUV.y);
+#ifdef BLADES
     if (kind < 1.0) {
       // Palm: a bare stalk at the base, then leaflets slanting toward the tip, thinner at their ends.
       float x = s * 26.0 - aw * 1.1, f = fract(x), fw = fwidth(x);
@@ -183,32 +221,46 @@ void main() {
       if (fwidth(x) < 0.45 && aw > 0.06 && abs(f - 0.5) > w) discard;
       albedo *= 0.94 + 0.12 * smoothstep(w, 0.0, abs(f - 0.5)) * near;
     }
+#endif
     // Every blade: a lighter midrib and a little darker toward the base.
     albedo = mix(albedo, albedo * vec3(1.18, 1.16, 0.95), smoothstep(0.06, 0.0, aw) * 0.7);
     albedo *= 0.88 + 0.12 * smoothstep(0.0, 0.3, s);
     occl = 0.9 + 0.1 * s;
-  } else
-#endif
-  if (kindU < -1.5) {
+  } else if (kindU < -3.5) {
+    // Bark wrapped around a trunk or branch: twice around, along its length.
+    vec4 b = texture2D(uBark, vec2((-4.0 - kindU) * 2.0, vUV.y));
+    albedo = barkPaint(albedo, b, n, 1.0 - smoothstep(30.0, 130.0, dist), occl);
+  } else if (kindU < -2.5) {
+    // Smooth: palm trunks, stems, fruit, petals. Soft streaks only.
+    float st = vnoise3(vLocal * vec3(9.0, 0.9, 9.0)) * 0.7 + vnoise3(vLocal * 4.0) * 0.3;
+    albedo *= mix(1.0, mix(0.84, 1.08, st), near);
+  } else if (kindU < -1.5) {
     // Stone: mottled grey, faint cracks.
     float m = vnoise3(vLocal * 2.4) * 0.6 + vnoise3(vLocal * 7.0) * 0.4;
     albedo *= mix(1.0, mix(0.82, 1.12, m), near);
     float crack = smoothstep(0.035, 0.0, abs(vnoise3(vLocal * vec3(3.0, 5.0, 3.0)) - 0.5));
     albedo *= 1.0 - crack * 0.25 * near;
-  } else if (vLeaf > 0.5) {
-    // Foliage: soft clusters of leaves; the bumps catch the light, the hollows stay in shade.
-    float c = vnoise3(vLocal * 2.0) * 0.72 + vnoise3(vLocal * 5.3 + 7.3) * 0.28;
-    float k = smoothstep(0.25, 0.75, c);
-    albedo *= mix(1.0, mix(0.85, 1.1, k), near);
-    shift = (k - 0.5) * 0.5 * near;
-    occl = mix(1.0, 0.88 + 0.12 * k, near);
+  } else if (canopy) {
+    // Canopy clumps: a carpet of painted leaves wrapped over them (projected from three sides);
+    // further away, broad soft clusters that catch the light in patches.
+    vec3 w = pow(abs(normalize(vLN)), vec3(4.0));
+    w /= w.x + w.y + w.z;
+    vec3 p = vLocal * 0.85;
+    vec4 tx = texture2D(uCarpet, p.yz) * w.x + texture2D(uCarpet, p.xz) * w.y + texture2D(uCarpet, p.xy) * w.z;
+    float fc = 1.0 - smoothstep(50.0, 170.0, dist);
+    float c = smoothstep(0.25, 0.75, vnoise3(vLocal * 1.1) * 0.7 + vnoise3(vLocal * 3.0 + 7.3) * 0.3);
+    albedo *= mix(0.88, 1.1, c);
+    albedo *= mix(vec3(1.0), mix(0.68, 1.18, tx.r) * mix(vec3(0.96, 1.0, 1.04), vec3(1.08, 1.04, 0.86), tx.b), fc);
+    shift = (tx.g - 0.6) * 0.35 * fc + (c - 0.5) * 0.4;
+    occl = mix(1.0, 0.8 + 0.2 * tx.g, fc) * (0.9 + 0.1 * c);
   } else {
-    // Bark: vertical streaks and knots, moss on surfaces that face the sky.
-    float st = vnoise3(vLocal * vec3(9.0, 0.9, 9.0)) * 0.7 + vnoise3(vLocal * 4.0) * 0.3;
-    albedo *= mix(1.0, mix(0.74, 1.12, st), near);
-    float moss = smoothstep(0.35, 0.8, n.y) * smoothstep(0.45, 0.7, vnoise3(vLocal * 3.1 + 2.0));
-    albedo = mix(albedo, vec3(0.3, 0.42, 0.16), moss * 0.55 * near);
+    // Other wood (buttress roots, pine boughs' wood): bark projected from the sides.
+    vec3 a = abs(normalize(vLN));
+    vec2 q = vec2(0.0, vLocal.y * 0.3);
+    vec4 b = mix(texture2D(uBark, (q + vec2(vLocal.x, 0.0)) * 0.6), texture2D(uBark, (q + vec2(vLocal.z, 0.0)) * 0.6), a.x / (a.x + a.z + 1e-3));
+    albedo = barkPaint(albedo, b, n, 1.0 - smoothstep(30.0, 130.0, dist), occl);
   }
+#endif
   vec3 V = normalize(cameraPosition - vWorld);
   vec3 col = vegLight(albedo, n, occl, shift);
   float back = pow(max(dot(-V, uLightDir), 0.0), 3.0);
@@ -218,10 +270,32 @@ void main() {
   gl_FragColor = vec4(applyFog(col, dist), 1.0);
 }`;
 
-function vegMaterial(swayAmp, blades) {
+// Textures are painted once, on first use, and shared by all species.
+let TEX = null;
+function vegTextures() {
+  if (TEX) return TEX;
+  const mk = ({ size, data }, repeat) => {
+    const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    t.wrapS = t.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+    t.magFilter = THREE.LinearFilter;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true;
+    // No anisotropic filtering: it made the forest about 40% slower to draw for little gain on
+    // leaves seen mostly face-on.
+    t.needsUpdate = true;
+    return t;
+  };
+  TEX = { cards: mk(paintCards(), false), carpet: mk(paintCarpet(), true), bark: mk(paintBark(), true) };
+  return TEX;
+}
+
+/** mode: 'plain', 'blades' (cut-out leaf blades) or 'cards' (leaf sprays). */
+function vegMaterial(swayAmp, mode, tex) {
+  const uniforms = { ...U, uSwayAmp: { value: swayAmp }, uCarpet: { value: tex.carpet }, uBark: { value: tex.bark } };
+  if (mode === 'cards') Object.assign(uniforms, { uCards: { value: tex.cards }, uCardFade: { value: new THREE.Vector2(60, 100) } });
   return new THREE.ShaderMaterial({
-    uniforms: { ...U, uSwayAmp: { value: swayAmp } },
-    defines: blades ? { BLADES: '' } : {},
+    uniforms,
+    defines: mode === 'blades' ? { BLADES: '' } : mode === 'cards' ? { CARDS: '' } : {},
     vertexShader: VEG_VS,
     fragmentShader: VEG_FS,
     vertexColors: true,
@@ -233,6 +307,7 @@ function vegMaterial(swayAmp, blades) {
 export function createVegetation(items, hf, quality) {
   const group = new THREE.Group();
   const geos = buildPlantGeometries();
+  const tex = vegTextures();
   const types = {};
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(), tr = new THREE.Vector3();
   for (const type of Object.keys(geos)) types[type] = { list: [] };
@@ -253,10 +328,10 @@ export function createVegetation(items, hf, quality) {
       T.col.set(c, i * 3);
       T.xz[i * 2] = it.x; T.xz[i * 2 + 1] = it.z;
     });
-    const mat = vegMaterial(SWAY[type], BLADE_TYPES.has(type));
-    const mk = (geo) => {
+    const mat = vegMaterial(SWAY[type], BLADE_TYPES.has(type) ? 'blades' : 'plain', tex);
+    const mk = (geo, material = mat) => {
       if (!geo || !n) return null;
-      const mesh = new THREE.InstancedMesh(geo, mat, n);
+      const mesh = new THREE.InstancedMesh(geo, material, n);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
       mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
@@ -267,9 +342,21 @@ export function createVegetation(items, hf, quality) {
     };
     T.hi = mk(geos[type].hi);
     T.lo = mk(geos[type].lo);
+    // Leaf cards follow the near model: same instances, drawn after the opaque plants.
+    if (geos[type].cards && T.hi) {
+      T.cards = mk(geos[type].cards, vegMaterial(SWAY[type], 'cards', tex));
+      T.cards.instanceMatrix = T.hi.instanceMatrix;
+      T.cards.instanceColor = T.hi.instanceColor;
+      T.cards.renderOrder = 1;
+    }
   }
 
   let lodMul = quality.lodMul || 1, lastX = 1e9, lastZ = 1e9, timer = 0;
+  // Leaves on the cards thin out over the last stretch before the far model takes over.
+  function setCardFade() {
+    for (const [type, T] of Object.entries(types)) if (T.cards) T.cards.material.uniforms.uCardFade.value.set(FLORA[type].hi * lodMul * 0.6, FLORA[type].hi * lodMul * 0.97);
+  }
+  setCardFade();
   function refresh(cx, cz) {
     for (const [type, T] of Object.entries(types)) {
       if (!T.hi) continue;
@@ -293,13 +380,14 @@ export function createVegetation(items, hf, quality) {
         }
       }
       T.hi.count = nh; T.hi.instanceMatrix.needsUpdate = true; T.hi.instanceColor.needsUpdate = true;
+      if (T.cards) T.cards.count = nh;
       if (T.lo) { T.lo.count = nl; T.lo.instanceMatrix.needsUpdate = true; T.lo.instanceColor.needsUpdate = true; }
     }
   }
 
   return {
     group,
-    setQuality(qq) { lodMul = qq.lodMul || 1; lastX = 1e9; },
+    setQuality(qq) { lodMul = qq.lodMul || 1; lastX = 1e9; setCardFade(); },
     update(dt, camPos) {
       timer += dt;
       const moved = Math.hypot(camPos.x - lastX, camPos.z - lastZ);

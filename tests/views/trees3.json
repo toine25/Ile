@@ -1,0 +1,162 @@
+[
+ {
+  "name": "U-feuillu",
+  "pos": [
+   -82.7,
+   5.8,
+   423.3
+  ],
+  "look": [
+   -96.7,
+   8.5,
+   423.3
+  ],
+  "tod": 0.4,
+  "player": [
+   -82.7,
+   423.3
+  ],
+  "wait": 900,
+  "eval": "document.querySelectorAll('#hud,#toasts,#bBook').forEach(e=>e.style.visibility='hidden')"
+ },
+ {
+  "name": "U-fromager",
+  "pos": [
+   -72.5,
+   7,
+   420.1
+  ],
+  "look": [
+   -83.5,
+   18.8,
+   401.1
+  ],
+  "tod": 0.4,
+  "player": [
+   -72.5,
+   420.1
+  ],
+  "wait": 900,
+  "eval": "document.querySelectorAll('#hud,#toasts,#bBook').forEach(e=>e.style.visibility='hidden')"
+ },
+ {
+  "name": "U-fromager-pied",
+  "pos": [
+   -79.5,
+   7.3,
+   408
+  ],
+  "look": [
+   -83.5,
+   12,
+   401.1
+  ],
+  "tod": 0.4,
+  "player": [
+   -79.5,
+   408
+  ],
+  "wait": 900,
+  "eval": "document.querySelectorAll('#hud,#toasts,#bBook').forEach(e=>e.style.visibility='hidden')"
+ },
+ {
+  "name": "U-acacia",
+  "pos": [
+   -23.6,
+   6.3,
+   407.1
+  ],
+  "look": [
+   -33.1,
+   9.5,
+   401.6
+  ],
+  "tod": 0.4,
+  "player": [
+   -23.6,
+   407.1
+  ],
+  "wait": 900,
+  "eval": "document.querySelectorAll('#hud,#toasts,#bBook').forEach(e=>e.style.visibility='hidden')"
+ },
+ {
+  "name": "U-pin",
+  "pos": [
+   23.3,
+   40.3,
+   10.3
+  ],
+  "look": [
+   29.8,
+   55.8,
+   -0.9
+  ],
+  "tod": 0.4,
+  "player": [
+   23.3,
+   10.3
+  ],
+  "wait": 900,
+  "eval": "document.querySelectorAll('#hud,#toasts,#bBook').forEach(e=>e.style.visibility='hidden')"
+ },
+ {
+  "name": "U-baobab",
+  "pos": [
+   -97.4,
+   14.6,
+   361
+  ],
+  "look": [
+   -112.1,
+   15.5,
+   352.5
+  ],
+  "tod": 0.4,
+  "player": [
+   -97.4,
+   361
+  ],
+  "wait": 900,
+  "eval": "document.querySelectorAll('#hud,#toasts,#bBook').forEach(e=>e.style.visibility='hidden')"
+ },
+ {
+  "name": "U-hibiscus",
+  "pos": [
+   -74.2,
+   8.8,
+   398.9
+  ],
+  "look": [
+   -71.2,
+   8.4,
+   397.2
+  ],
+  "tod": 0.4,
+  "player": [
+   -74.2,
+   398.9
+  ],
+  "wait": 900,
+  "eval": "document.querySelectorAll('#hud,#toasts,#bBook').forEach(e=>e.style.visibility='hidden')"
+ },
+ {
+  "name": "U-feuillu-dessous",
+  "pos": [
+   -94.5,
+   4.9,
+   423.3
+  ],
+  "look": [
+   -96.7,
+   10.8,
+   423.3
+  ],
+  "tod": 0.4,
+  "player": [
+   -94.5,
+   423.3
+  ],
+  "wait": 900,
+  "eval": "document.querySelectorAll('#hud,#toasts,#bBook').forEach(e=>e.style.visibility='hidden')"
+ }
+]
