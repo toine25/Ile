@@ -1,7 +1,7 @@
 // Smoke test: serve dist/, open it in Chromium as an iPhone 13, check for errors,
 // optionally drive views and take screenshots.
 // Usage: DEVICE='iPhone 13 landscape' node tests/smoke.mjs [views.json]
-//   views: [{name, pos, look, tod, wait, eval} | {touch:true} | {mapTap:true}]
+//   views: [{name, pos, look, tod, wait, eval} | {touch:true} | {mapTap:true} | {reload:true} | {check, hold?, ms?}]
 import { createServer } from 'node:http';
 import { readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { extname, join } from 'node:path';
@@ -28,6 +28,8 @@ const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--ena
 const DEVICE = process.env.DEVICE || 'iPhone 13';
 const ctx = await browser.newContext({ ...devices[DEVICE], deviceScaleFactor: 1 });
 const page = await ctx.newPage();
+// NOSTORAGE=1: the browser refuses localStorage (private mode, sandboxed frame) — the island must still start.
+if (process.env.NOSTORAGE) await page.addInitScript(() => Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('denied', 'SecurityError'); } }));
 const errors = [];
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', (e) => errors.push(String(e)));
@@ -88,6 +90,13 @@ try {
       const closed = !(await page.evaluate(() => document.getElementById('mapFull').classList.contains('on')));
       console.log('map: opened', open, 'closed', closed);
       if (!open || !closed) { ok = false; console.log('MAP CHECK FAILED'); }
+      continue;
+    }
+    if (v.reload) {
+      // Leave and come back: the save must bring the carnet and the explorer's place back.
+      await page.reload();
+      await page.waitForFunction(() => window.__ile && window.__ile.ready, null, { timeout: 60000 });
+      await page.waitForTimeout(1200);
       continue;
     }
     if (v.eval) await page.evaluate(v.eval);

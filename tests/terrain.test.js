@@ -79,7 +79,7 @@ describe('heightfield', () => {
 describe('landmarks and carved places', () => {
   const BIOME = {
     cascade: ['jungle', 'foret'], crique: ['plage'], cratere: ['volcan'], ruines: ['jungle'],
-    baobab: ['savane'], epave: ['plage'], pointe: ['falaises'], sources: ['volcan'],
+    baobabgeant: ['savane'], epave: ['plage'], pointe: ['falaises'], sources: ['volcan'],
   };
 
   it('puts every landmark on land, in its own landscape', () => {

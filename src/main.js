@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { QUALITY, SEED } from './config.js';
-import { buildHeightfield, sampleHeight, findSpawn } from './world/terrain.js';
+import { buildHeightfield, sampleHeight, findSpawn, biomeAt } from './world/terrain.js';
 import { createTerrainMesh } from './world/terrainMesh.js';
 import { createSky, skyState, applySkyToUniforms } from './world/sky.js';
 import { createDayCycle } from './game/daycycle.js';
@@ -13,9 +13,13 @@ import { createInput } from './input.js';
 import { scatter, createVegetation, createGrass, makeGrassMask } from './world/vegetation.js';
 import { createQualityMonitor } from './game/quality.js';
 import { buildColliders } from './world/colliders.js';
-import { createMinimap } from './ui/minimap.js';
+import { createMinimap, FOG_RES } from './ui/minimap.js';
 import { createFauna } from './fauna/index.js';
-import { createLandmarks } from './world/landmarks.js';
+import { createLandmarks, LANDMARKS } from './world/landmarks.js';
+import { createDiscoveries, nearby, createPlantIndex, wondersAt, entry } from './game/discoveries.js';
+import { loadSave, writeSave, packGrid, unpackGrid } from './game/save.js';
+import { createToasts, createBookButton } from './ui/hud.js';
+import { createJournal } from './ui/journal.js';
 
 THREE.ColorManagement.enabled = false;
 
@@ -69,7 +73,11 @@ async function init() {
   };
   await setLoad('Les animaux arrivent…', 0.93);
   const fauna = createFauna(scene, env);
+  // A saved game resumes where the explorer was (on land or in shallow water), at the same hour.
+  const saved = loadSave();
   const spawn = findSpawn(env.height);
+  if (saved && saved.pos && env.height(saved.pos[0], saved.pos[1]) > -0.8) { spawn.x = saved.pos[0]; spawn.z = saved.pos[1]; }
+  if (saved && saved.tod !== null) day.tod = saved.tod;
   const player = createPlayerState(spawn.x, spawn.z, env);
   const model = createPlayerModel();
   scene.add(model.group, model.shadow);
@@ -104,10 +112,11 @@ async function init() {
     window.scrollTo(0, 0);
   }
   // Minimap (top right) and the full map it opens.
-  const minimap = createMinimap(hf);
+  const minimap = createMinimap(hf, saved && saved.explored ? unpackGrid(saved.explored, FOG_RES * FOG_RES) : undefined);
   const mini = $('mini'), mapFull = $('mapFull'), mapCanvas = $('mapCanvas');
   let mapOpen = false;
   const setMap = (on) => {
+    if (on && journal.isOpen) return;
     mapOpen = on;
     mapFull.classList.toggle('on', on);
     if (on) minimap.drawFull(mapCanvas, player);
@@ -118,7 +127,48 @@ async function init() {
   mini.addEventListener('mousedown', tapMini);
   mapFull.addEventListener('touchstart', tapFull, { passive: false });
   mapFull.addEventListener('mousedown', tapFull);
-  window.addEventListener('keydown', (e) => { if (e.code === 'KeyM') setMap(!mapOpen); else if (e.code === 'Escape') setMap(false); });
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyM') setMap(!mapOpen);
+    else if (e.code === 'KeyC' && state === 'play') { setMap(false); journal.toggle(); }
+    else if (e.code === 'Escape') { setMap(false); journal.hide(); }
+  });
+
+  // The carnet: what has been found, the toasts that announce it, and the save that keeps it.
+  const disc = createDiscoveries(saved ? saved.found : []);
+  const plants = createPlantIndex(items);
+  const placeMarker = (id) => { const l = LANDMARKS.find((x) => x.id === id); if (l) minimap.markers.push({ x: l.x, z: l.z, label: l.name }); };
+  for (const id of disc.list()) placeMarker(id);
+  const book = createBookButton(hud, () => { setMap(false); journal.toggle(); });
+  const journal = createJournal(hud, { discoveries: disc, minimap, getPlayer: () => player, onUnread: (on) => book.setUnread(on) });
+  const toasts = createToasts(hud, (id) => { setMap(false); journal.show(id); });
+  const settings = (saved && saved.settings) || {};
+  function save() {
+    return writeSave({ found: disc.list(), explored: packGrid(minimap.explored), pos: [player.pos[0], player.pos[2]], tod: day.tod, settings });
+  }
+  function discover(id) {
+    if (!disc.unlock(id)) return;
+    const e = entry(id);
+    toasts.push(e);
+    journal.found(id);
+    placeMarker(id);
+    save();
+  }
+  const placeTargets = LANDMARKS.map((l) => ({ id: l.id, x: l.x, z: l.z, r: l.r }));
+  function seaAhead() {
+    const fx = -Math.sin(follow.yaw), fz = -Math.cos(follow.yaw);
+    for (let d = 30; d <= 330; d += 50) if (sampleHeight(hf, player.pos[0] + fx * d, player.pos[2] + fz * d) < 0) return true;
+    return false;
+  }
+  function lookAround() {
+    const p = player.pos, g = env.height(p[0], p[2]);
+    for (const id of nearby(p, placeTargets)) discover(id);
+    for (const id of nearby(p, fauna.targets())) discover(id);
+    for (const id of plants.near(p[0], p[2], 7)) discover(id);
+    const w = wondersAt({ tod: day.tod, night: U.uNight.value, pos: p, biome: biomeAt(p[0], p[2], g), seaAhead: seaAhead(), rainbow: landmarks.rainbow });
+    for (const id of w) discover(id);
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') save(); });
+  window.addEventListener('pagehide', () => { if (state === 'play') save(); });
 
   window.addEventListener('resize', resize);
   window.addEventListener('orientationchange', () => setTimeout(resize, 250));
@@ -159,7 +209,7 @@ async function init() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { last = performance.now(); monitor.reset(); } });
 
   const free = { on: false, track: null, pos: new THREE.Vector3(), look: new THREE.Vector3() };
-  let last = performance.now(), t = 0, hintTimer = 0, fpsAcc = 0, fpsN = 0, miniT = 1, revealT = 1;
+  let last = performance.now(), t = 0, hintTimer = 0, fpsAcc = 0, fpsN = 0, miniT = 1, revealT = 1, discT = 0, saveT = 0;
 
   function frame(now) {
     const raw = Math.max(0, (now - last) / 1000);
@@ -175,7 +225,7 @@ async function init() {
     applySkyToUniforms(s);
     U.uTime.value = t;
 
-    const live = state === 'play' && !mapOpen;
+    const live = state === 'play' && !mapOpen && !journal.isOpen;
     const mv = live ? input.move : { x: 0, y: 0 };
     const inp = { mx: mv.x, mz: mv.y, run: live && input.run, jump: live && input.consumeJump() };
     const look = input.consumeLook();
@@ -227,6 +277,10 @@ async function init() {
       }
       miniT += dt;
       if (miniT > 1 / 30) { miniT = 0; minimap.draw(mini, player, follow.yaw, 200); }
+      discT += dt;
+      if (discT > 0.3) { discT = 0; lookAround(); }
+      saveT += dt;
+      if (saveT > 10) { saveT = 0; save(); }
     }
     hud.classList.toggle('idle', state === 'play' && now - input.lastTouch > 6000 && !TEST);
 
@@ -245,7 +299,7 @@ async function init() {
 
   window.__ile = {
     ready: true,
-    hf, day, player, follow, monitor, minimap, colliders, view, setMap, fauna, landmarks,
+    hf, day, player, follow, monitor, minimap, colliders, view, setMap, fauna, landmarks, disc, journal, toasts, save,
     applyQuality,
     setView(v) {
       free.track = v.track ? { id: v.track, off: v.off || [6, 2.5, 6] } : null;

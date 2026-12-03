@@ -48,7 +48,7 @@ describe('vegetation scatter', () => {
   it('leaves landmarks clear, except the giant baobab at its place', () => {
     for (const it of items) {
       for (const [id, l] of Object.entries(LANDMARK_POS)) {
-        if (it.giant && id === 'baobab') continue;
+        if (it.giant && id === 'baobabgeant') continue;
         expect(Math.hypot(it.x - l.x, it.z - l.z), `${it.type} near ${id}`).toBeGreaterThan(l.clear);
       }
     }
@@ -58,7 +58,7 @@ describe('vegetation scatter', () => {
   });
 
   it('stands the giant baobab on gentle ground', () => {
-    const b = LANDMARK_POS.baobab;
+    const b = LANDMARK_POS.baobabgeant;
     let mn = Infinity, mx = -Infinity;
     for (let a = 0; a < 16; a++) for (const r of [0, 6, 12]) {
       const h = heightAt(b.x + Math.cos(a * 0.39) * r, b.z + Math.sin(a * 0.39) * r);

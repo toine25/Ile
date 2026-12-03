@@ -1,0 +1,47 @@
+// Small HUD pieces: the "Nouvelle découverte" toasts and the carnet button.
+
+/** Toasts at the top of the screen, one after another. onTap(id) is called when one is touched. */
+export function createToasts(root, onTap) {
+  const box = document.createElement('div');
+  box.id = 'toasts';
+  root.appendChild(box);
+  const queue = [];
+  let busy = false;
+  function next() {
+    if (busy || !queue.length) return;
+    busy = true;
+    const e = queue.shift();
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.innerHTML = `<span class="ti"></span><span class="tt">Nouvelle découverte : <b></b></span>`;
+    el.querySelector('.ti').textContent = e.icon;
+    el.querySelector('b').textContent = e.name;
+    const tap = (ev) => { ev.preventDefault(); ev.stopPropagation(); onTap && onTap(e.id); };
+    el.addEventListener('touchstart', tap, { passive: false });
+    el.addEventListener('mousedown', tap);
+    box.appendChild(el);
+    requestAnimationFrame(() => el.classList.add('on'));
+    setTimeout(() => {
+      el.classList.remove('on');
+      setTimeout(() => { el.remove(); busy = false; next(); }, 450);
+    }, 3200);
+  }
+  return {
+    push(entry) { queue.push(entry); next(); },
+    get pending() { return queue.length + (busy ? 1 : 0); },
+  };
+}
+
+/** The round carnet button (top left), with a dot while there are unread discoveries. */
+export function createBookButton(root, onTap) {
+  const b = document.createElement('div');
+  b.className = 'btn fade';
+  b.id = 'bBook';
+  b.setAttribute('aria-label', 'Carnet');
+  b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 5.5C6.5 4 9.5 4 12 6c2.5-2 5.5-2 8-.5V19c-2.5-1.5-5.5-1.5-8 .5-2.5-2-5.5-2-8-.5z"/><path d="M12 6v13.5"/></svg><i class="dot"></i>';
+  const tap = (e) => { e.preventDefault(); e.stopPropagation(); onTap(); };
+  b.addEventListener('touchstart', tap, { passive: false });
+  b.addEventListener('mousedown', tap);
+  root.appendChild(b);
+  return { setUnread(on) { b.classList.toggle('unread', !!on); } };
+}

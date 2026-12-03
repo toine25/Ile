@@ -80,6 +80,9 @@ export function createMinimap(hf, explored = new Uint8Array(FOG_RES * FOG_RES)) 
   for (let j = 0; j < FOG_RES; j++) for (let i = 0; i < FOG_RES; i++) if (explored[j * FOG_RES + i]) erase(i, j);
 
   const toCell = (v) => Math.floor(((v + MAP_EXTENT) / (2 * MAP_EXTENT)) * FOG_RES);
+  const cellW = (i) => -MAP_EXTENT + (i + 0.5) * (2 * MAP_EXTENT) / FOG_RES;
+  const land = [];
+  for (let j = 0; j < FOG_RES; j++) for (let i = 0; i < FOG_RES; i++) if (sampleHeight(hf, cellW(i), cellW(j)) > 0) land.push(j * FOG_RES + i);
   const markers = []; // {x, z, color} landmarks shown once discovered
 
   function drawArrow(ctx, size) {
@@ -98,6 +101,8 @@ export function createMinimap(hf, explored = new Uint8Array(FOG_RES * FOG_RES)) 
   return {
     explored,
     markers,
+    /** Share of the island's land cells already explored (0–1). */
+    exploredLand() { let n = 0; for (const k of land) n += explored[k]; return land.length ? n / land.length : 0; },
     /** Reveal the fog around (x, z). Returns true if anything new was revealed. */
     reveal(x, z) {
       let changed = false;

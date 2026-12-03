@@ -64,7 +64,7 @@ export function scatter(seed, densityMul) {
       }
     }
   }
-  const b = LANDMARK_POS.baobab;
+  const b = LANDMARK_POS.baobabgeant;
   out.push({ type: 'baobab', x: b.x, z: b.z, s: 2.6, r: 0.7, tint: 0.5, giant: true });
   return out;
 }

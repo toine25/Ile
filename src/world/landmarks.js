@@ -14,7 +14,7 @@ const DEF = [
   ['crique', 'La Crique cachée', 45],
   ['cratere', 'Le Bord du cratère', 35],
   ['ruines', 'Les Ruines de la jungle', 35],
-  ['baobab', 'Le Baobab géant', 30],
+  ['baobabgeant', 'Le Baobab géant', 30],
   ['epave', 'L’Épave', 35],
   ['pointe', 'La Pointe aux oiseaux', 40],
   ['sources', 'Les Sources chaudes', 35],
@@ -27,6 +27,10 @@ export function lavaRadius() {
   while (u < 1 && VOLCANO.height - 42 * (1 - u * u) * (1 - u * u * 0.3) < VOLCANO.lavaLevel) u += 0.002;
   return u * VOLCANO.craterRadius;
 }
+
+// The hidden cove's glowing water: a disc offshore of the cove beach.
+const CL = Math.hypot(LANDMARK_POS.crique.x, LANDMARK_POS.crique.z);
+export const COVE = { x: LANDMARK_POS.crique.x * (1 + 34 / CL), z: LANDMARK_POS.crique.z * (1 + 34 / CL), r: 52 };
 
 export const RUIN_YAW = 0.5;
 const BAOBAB_TRUNK = 3.4;
@@ -60,8 +64,7 @@ export function createLandmarks(hf) {
 
   // La Crique cachée: rocks, driftwood; the plankton glow lives in the ocean shader.
   place('crique', 12, (k) => buildCrique(k, H, P.crique));
-  const cl = Math.hypot(P.crique.x, P.crique.z);
-  U.uCove.value.set(P.crique.x + (P.crique.x / cl) * 34, P.crique.z + (P.crique.z / cl) * 34, 52, 1);
+  U.uCove.value.set(COVE.x, COVE.z, COVE.r, 1);
 
   // Le Bord du cratère: cairn, lava lake, smoke.
   const lr = lavaRadius();
@@ -71,7 +74,7 @@ export function createLandmarks(hf) {
 
   const terrace = TERRACES.find((t) => t.id === 'ruines');
   place('ruines', 14, (k) => buildRuines(k, H, terrace, RUIN_YAW));
-  place('baobab', 15, (k) => buildBaobab(k, H, P.baobab, BAOBAB_TRUNK));
+  place('baobabgeant', 15, (k) => buildBaobab(k, H, P.baobabgeant, BAOBAB_TRUNK));
   place('epave', 16, (k) => buildEpave(k, H, P.epave));
   place('pointe', 17, (k) => buildPointe(k, H, P.pointe));
 
@@ -87,6 +90,8 @@ export function createLandmarks(hf) {
     colliders,
     /** Walkable surfaces raised above the terrain (the ruins platform), or -Infinity. */
     floor: (x, z) => ruinFloor(terrace, RUIN_YAW, x, z),
+    /** How visible the waterfall's rainbow is right now (0–1). */
+    get rainbow() { return bow.userData.uniforms.uVis.value; },
     update(t, tod) {
       // The rainbow shows in the morning and afternoon light, never at noon or night.
       const day = Math.min(1, Math.max(0, 1 - U.uNight.value * 3));

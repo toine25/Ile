@@ -1,0 +1,63 @@
+[
+ {
+  "name": "10-depart",
+  "wait": 1200
+ },
+ {
+  "name": "10-toast",
+  "player": [
+   104,
+   -78
+  ],
+  "yaw": 2.2,
+  "tod": 0.35,
+  "wait": 900
+ },
+ {
+  "name": "10-found",
+  "check": "(()=>{ const d = window.__ile.disc; return { ok: d.has('cascade') && d.count() >= 2, found: d.list() }; })()"
+ },
+ {
+  "name": "10-carnet-lieux",
+  "eval": "window.__ile.journal.show('cascade')",
+  "wait": 600
+ },
+ {
+  "name": "10-carnet-animaux",
+  "eval": "window.__ile.journal.show('baleine')",
+  "wait": 500
+ },
+ {
+  "name": "10-carnet-plantes",
+  "eval": "window.__ile.journal.show('plante')",
+  "wait": 500
+ },
+ {
+  "name": "10-carnet-carte",
+  "eval": "window.__ile.journal.show('carte'); window.__p0 = window.__ile.player.pos.slice()",
+  "wait": 600
+ },
+ {
+  "name": "10-paused",
+  "check": "(()=>{ const p = window.__ile.player.pos, q = window.__p0; return { ok: Math.hypot(p[0]-q[0], p[2]-q[2]) < 0.01 }; })()",
+  "hold": "KeyW",
+  "ms": 900
+ },
+ {
+  "name": "10-ferme",
+  "eval": "window.__ile.journal.hide()",
+  "wait": 500
+ },
+ {
+  "name": "10-saved",
+  "check": "(()=>{ window.__ile.save(); try { const s = JSON.parse(localStorage.getItem('ile-deserte-v1')); return { ok: s.found.includes('cascade'), n: s.found.length }; } catch (e) { return { ok: true, storage: 'refused' }; } })()"
+ },
+ {
+  "name": "10-reload",
+  "reload": true
+ },
+ {
+  "name": "10-restored",
+  "check": "(()=>{ let stored = true; try { localStorage.getItem('x'); } catch (e) { stored = false; } const d = window.__ile.disc, p = window.__ile.player.pos; if (!stored) return { ok: d.count() === 0, storage: 'refused' }; return { ok: d.has('cascade') && Math.hypot(p[0] - 104, p[2] + 78) < 3 && window.__ile.minimap.markers.length === 1, found: d.list() }; })()"
+ }
+]

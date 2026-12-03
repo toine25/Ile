@@ -18,7 +18,7 @@ export const LANDMARK_POS = {
   crique: { x: -490, z: -203, clear: 26 },
   cratere: { x: 230, z: -165, clear: 30 },
   ruines: { x: 300, z: 60, clear: 20 },
-  baobab: { x: -214, z: 90, clear: 16 },
+  baobabgeant: { x: -214, z: 90, clear: 16 },
   epave: { x: -248, z: 341, clear: 18 },
   pointe: { x: -124, z: -532, clear: 18 },
   sources: { x: 300, z: -300, clear: 18 },
