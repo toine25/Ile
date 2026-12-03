@@ -32,7 +32,7 @@ page.on('pageerror', (e) => errors.push(String(e)));
 
 let ok = true;
 try {
-  await page.goto(url + '?test');
+  await page.goto(url + '?test' + (process.env.QUERY || ''));
   await page.waitForFunction(() => window.__ile && window.__ile.ready, null, { timeout: 60000 });
   await page.waitForTimeout(1500);
   const px = await page.evaluate(() => {

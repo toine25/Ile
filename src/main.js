@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { QUALITY } from './config.js';
+import { QUALITY, SEED } from './config.js';
 import { buildHeightfield, sampleHeight, findSpawn } from './world/terrain.js';
 import { createTerrainMesh } from './world/terrainMesh.js';
 import { createSky, skyState, applySkyToUniforms } from './world/sky.js';
@@ -11,109 +11,181 @@ import { createPlayerModel } from './player/model.js';
 import { createFollowCamera } from './player/camera.js';
 import { createInput } from './input.js';
 import { scatter, createVegetation, createGrass, makeGrassMask } from './world/vegetation.js';
-import { SEED } from './config.js';
+import { createQualityMonitor } from './game/quality.js';
 
 THREE.ColorManagement.enabled = false;
 
 const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const TEST = params.has('test');
 const canvas = $('c');
-const TEST = location.search.includes('test');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: TEST });
-renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-renderer.setClearColor(0x0b4f8a);
-const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 5000);
-let quality = QUALITY.moyen;
+const startEl = $('start'), loadText = $('loadText'), loadBar = $('loadBar'), goEl = $('go');
+const hud = $('hud'), hint = $('hint'), fpsEl = $('fps');
+const tick = () => new Promise((r) => setTimeout(r, 20));
+const setLoad = async (text, f) => { loadText.textContent = text; loadBar.style.width = `${Math.round(f * 100)}%`; await tick(); };
 
-// World
-const hf = buildHeightfield();
-scene.add(createTerrainMesh(hf));
-const sky = createSky();
-scene.add(sky.group);
-const day = createDayCycle(0.3);
-const heightTex = makeHeightTexture(hf);
-const ocean = createOcean(hf, heightTex, quality.oceanRes);
-scene.add(ocean.mesh);
-const vegetation = createVegetation(scatter(SEED, quality.densityMul), hf, quality);
-scene.add(vegetation.group);
-const grass = createGrass(hf, heightTex, makeGrassMask(hf), quality);
-scene.add(grass.group);
+async function init() {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: TEST });
+  renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+  renderer.setClearColor(0x0b4f8a);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 5000);
+  let quality = QUALITY.moyen;
 
-// Player
-const env = {
-  height: (x, z) => sampleHeight(hf, x, z),
-  wave: (x, z, t) => waveHeightAt(x, z, t, Math.max(0, -sampleHeight(hf, x, z))),
-  t: 0,
-};
-const spawn = findSpawn(env.height);
-const player = createPlayerState(spawn.x, spawn.z, env);
-const model = createPlayerModel();
-scene.add(model.group, model.shadow);
-const follow = createFollowCamera(camera);
-follow.yaw = spawn.yaw;
-player.yaw = spawn.yaw + Math.PI;
-const input = createInput(canvas, $('joy'), $('knob'));
-const bJump = $('bJump');
-bJump.addEventListener('pointerdown', (e) => { input.jump(); e.preventDefault(); e.stopPropagation(); });
+  await setLoad('Le relief de l’île se dessine…', 0.05);
+  const hf = buildHeightfield();
+  await setLoad('Le sable, la roche, la terre…', 0.3);
+  scene.add(createTerrainMesh(hf));
+  const sky = createSky();
+  scene.add(sky.group);
+  const day = createDayCycle(0.3);
+  await setLoad('La mer se lève…', 0.45);
+  const heightTex = makeHeightTexture(hf);
+  const ocean = createOcean(hf, heightTex, quality.oceanRes);
+  scene.add(ocean.mesh);
+  await setLoad('Les forêts poussent…', 0.6);
+  const vegetation = createVegetation(scatter(SEED, quality.densityMul), hf, quality);
+  scene.add(vegetation.group);
+  await setLoad('Les herbes ondulent…', 0.85);
+  const grass = createGrass(hf, heightTex, makeGrassMask(hf), quality);
+  scene.add(grass.group);
 
-function resize() {
-  const w = window.innerWidth, h = window.innerHeight;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.pixelRatio));
-  renderer.setSize(w, h, false);
-  camera.aspect = w / h;
-  camera.fov = w > h ? 55 : 68;
-  camera.updateProjectionMatrix();
-}
-window.addEventListener('resize', resize);
-resize();
+  const env = {
+    height: (x, z) => sampleHeight(hf, x, z),
+    wave: (x, z, t) => waveHeightAt(x, z, t, Math.max(0, -sampleHeight(hf, x, z))),
+    t: 0,
+  };
+  const spawn = findSpawn(env.height);
+  const player = createPlayerState(spawn.x, spawn.z, env);
+  const model = createPlayerModel();
+  scene.add(model.group, model.shadow);
+  const follow = createFollowCamera(camera);
+  follow.yaw = spawn.yaw;
+  player.yaw = spawn.yaw + Math.PI;
+  const input = createInput(canvas, $('joy'), $('knob'));
+  $('bJump').addEventListener('pointerdown', (e) => { input.jump(); e.preventDefault(); e.stopPropagation(); });
 
-const free = { on: false, pos: new THREE.Vector3(), look: new THREE.Vector3() };
-const hud = $('hud'), hint = $('hint');
-let last = performance.now(), t = 0, hintTimer = 0;
+  function resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.pixelRatio));
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.fov = w > h ? 55 : 68;
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener('resize', resize);
+  resize();
 
-function frame(now) {
-  const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
-  last = now;
-  t += dt;
-  env.t = t;
-  day.update(dt);
-  const s = skyState(day.tod);
-  applySkyToUniforms(s);
-  U.uTime.value = t;
+  function applyQuality(level) {
+    quality = QUALITY[level];
+    resize();
+    ocean.setResolution(quality.oceanRes);
+    grass.setQuality(quality);
+    vegetation.setQuality(quality);
+  }
+  const monitor = createQualityMonitor('moyen', applyQuality);
 
-  const mv = input.move;
-  const inp = { mx: mv.x, mz: mv.y, run: input.run, jump: input.consumeJump() };
-  const look = input.consumeLook();
-  follow.look(look.dx, look.dy);
-  stepPlayer(player, inp, follow.yaw, dt, env);
-  model.animate(player, dt, env.height(player.pos[0], player.pos[2]));
-  if (free.on) { camera.position.copy(free.pos); camera.lookAt(free.look); }
-  else follow.update(player, inp, dt, env);
+  // Hidden frame-rate readout: triple-tap the top-left corner.
+  let taps = [];
+  $('fpsZone').addEventListener('pointerdown', (e) => {
+    const now = performance.now();
+    taps = taps.filter((x) => now - x < 700).concat(now);
+    if (taps.length >= 3) { fpsEl.style.display = fpsEl.style.display === 'block' ? 'none' : 'block'; taps = []; }
+    e.stopPropagation();
+  });
 
-  if (Math.hypot(mv.x, mv.y) > 0.1) { hintTimer += dt; if (hintTimer > 2) hint.style.opacity = '0'; }
-  hud.classList.toggle('idle', now - input.lastTouch > 6000 && !TEST);
+  // Title screen → play.
+  let state = 'title', blend = 0, orbit = 0.6;
+  const titlePos = new THREE.Vector3(), titleLook = new THREE.Vector3();
+  function enter() {
+    if (state !== 'title') return;
+    state = 'play';
+    startEl.classList.add('gone');
+    hud.classList.remove('hidden');
+    try { const el = document.documentElement; if (el.requestFullscreen) el.requestFullscreen().catch(() => {}); } catch (_) { /* not allowed */ }
+    window.dispatchEvent(new Event('ile:enter'));
+  }
+  startEl.addEventListener('pointerdown', (e) => { e.preventDefault(); enter(); });
+  window.addEventListener('keydown', (e) => { if (e.code === 'Enter' || e.code === 'Space') enter(); });
 
-  sky.update(s, camera.position, t);
-  ocean.update(camera.position);
-  vegetation.update(dt, camera.position);
-  grass.update(camera.position, follow.yaw);
-  renderer.render(scene, camera);
-  requestAnimationFrame(frame);
-}
-requestAnimationFrame(frame);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { last = performance.now(); monitor.reset(); } });
 
-window.__ile = {
-  ready: true,
-  hf, day, player, follow,
-  setView(v) {
-    if (v.pos) { free.on = true; free.pos.set(...v.pos); free.look.set(...(v.look || [0, 0, 0])); }
-    if (v.player) {
-      free.on = false;
-      const p = createPlayerState(v.player[0], v.player[1], env);
-      Object.assign(player, p);
+  const free = { on: false, pos: new THREE.Vector3(), look: new THREE.Vector3() };
+  let last = performance.now(), t = 0, hintTimer = 0, fpsAcc = 0, fpsN = 0;
+
+  function frame(now) {
+    const raw = Math.max(0, (now - last) / 1000);
+    const dt = Math.min(0.1, raw);
+    last = now;
+    t += dt;
+    env.t = t;
+    if (state === 'play') monitor.sample(raw);
+    fpsAcc += raw; fpsN++;
+    if (fpsAcc > 0.5) { fpsEl.textContent = `${Math.round(fpsN / fpsAcc)} i/s · ${monitor.level}`; fpsAcc = 0; fpsN = 0; }
+    day.update(dt);
+    const s = skyState(day.tod);
+    applySkyToUniforms(s);
+    U.uTime.value = t;
+
+    const mv = state === 'play' ? input.move : { x: 0, y: 0 };
+    const inp = { mx: mv.x, mz: mv.y, run: state === 'play' && input.run, jump: state === 'play' && input.consumeJump() };
+    const look = input.consumeLook();
+    if (state === 'play') follow.look(look.dx, look.dy);
+    stepPlayer(player, inp, follow.yaw, dt, env);
+    model.animate(player, dt, env.height(player.pos[0], player.pos[2]));
+
+    if (free.on) {
+      camera.position.copy(free.pos); camera.lookAt(free.look);
+    } else {
+      follow.update(player, inp, dt, env);
+      // Title: slow orbit around the island from the sea, then glide down to the explorer.
+      orbit += dt * 0.025;
+      titlePos.set(Math.cos(orbit) * 980, 190, Math.sin(orbit) * 980);
+      titleLook.set(0, 40, 0);
+      if (state === 'play') blend = Math.min(1, blend + dt / 2.2);
+      if (blend < 1) {
+        const k = blend * blend * (3 - 2 * blend);
+        const followPos = camera.position.clone();
+        camera.position.lerpVectors(titlePos, followPos, k);
+        const tgt = new THREE.Vector3(player.pos[0], player.pos[1] + 1.4, player.pos[2]);
+        camera.lookAt(titleLook.clone().lerp(tgt, k));
+      }
     }
-    if (v.yaw !== undefined) { follow.yaw = v.yaw; player.yaw = v.yaw + Math.PI; }
-    if (v.pitch !== undefined) follow.pitch = v.pitch;
-    if (v.tod !== undefined) day.tod = v.tod;
-  },
-};
+
+    if (Math.hypot(mv.x, mv.y) > 0.1) { hintTimer += dt; if (hintTimer > 2) hint.style.opacity = '0'; }
+    hud.classList.toggle('idle', state === 'play' && now - input.lastTouch > 6000 && !TEST);
+
+    sky.update(s, camera.position, t);
+    ocean.update(camera.position);
+    vegetation.update(dt, camera.position);
+    grass.update(camera.position, follow.yaw);
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+
+  await setLoad('Prêt', 1);
+  startEl.classList.add('ready');
+  requestAnimationFrame(frame);
+  if (TEST && !params.has('title')) { enter(); blend = 1; }
+
+  window.__ile = {
+    ready: true,
+    hf, day, player, follow, monitor,
+    applyQuality,
+    setView(v) {
+      if (v.pos) { free.on = true; free.pos.set(...v.pos); free.look.set(...(v.look || [0, 0, 0])); }
+      if (v.player) {
+        free.on = false;
+        Object.assign(player, createPlayerState(v.player[0], v.player[1], env));
+      }
+      if (v.yaw !== undefined) { follow.yaw = v.yaw; player.yaw = v.yaw + Math.PI; }
+      if (v.pitch !== undefined) follow.pitch = v.pitch;
+      if (v.tod !== undefined) day.tod = v.tod;
+    },
+  };
+}
+
+init().catch((e) => {
+  loadText.textContent = 'Oups, l’île n’a pas pu se charger sur cet appareil.';
+  console.error(e);
+});
