@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { QUALITY } from './config.js';
-import { buildHeightfield, sampleHeight } from './world/terrain.js';
+import { buildHeightfield, sampleHeight, findSpawn } from './world/terrain.js';
 import { createTerrainMesh } from './world/terrainMesh.js';
 import { createSky, skyState, applySkyToUniforms } from './world/sky.js';
 import { createDayCycle } from './game/daycycle.js';
@@ -10,6 +10,8 @@ import { createPlayerState, stepPlayer } from './player/movement.js';
 import { createPlayerModel } from './player/model.js';
 import { createFollowCamera } from './player/camera.js';
 import { createInput } from './input.js';
+import { scatter, createVegetation, createGrass, makeGrassMask } from './world/vegetation.js';
+import { SEED } from './config.js';
 
 THREE.ColorManagement.enabled = false;
 
@@ -32,6 +34,10 @@ const day = createDayCycle(0.3);
 const heightTex = makeHeightTexture(hf);
 const ocean = createOcean(hf, heightTex, quality.oceanRes);
 scene.add(ocean.mesh);
+const vegetation = createVegetation(scatter(SEED, quality.densityMul), hf, quality);
+scene.add(vegetation.group);
+const grass = createGrass(hf, heightTex, makeGrassMask(hf), quality);
+scene.add(grass.group);
 
 // Player
 const env = {
@@ -39,15 +45,7 @@ const env = {
   wave: (x, z, t) => waveHeightAt(x, z, t, Math.max(0, -sampleHeight(hf, x, z))),
   t: 0,
 };
-function findSpawn() {
-  const th = Math.PI / 2 + 0.18; // south, a little west: facing the lagoon
-  const dx = Math.cos(th), dz = Math.sin(th);
-  let r = 50;
-  while (r < 700 && env.height(dx * r, dz * r) > 1.4) r += 2;
-  r -= 10;
-  return { x: dx * r, z: dz * r, yaw: Math.atan2(-dx, -dz) };
-}
-const spawn = findSpawn();
+const spawn = findSpawn(env.height);
 const player = createPlayerState(spawn.x, spawn.z, env);
 const model = createPlayerModel();
 scene.add(model.group, model.shadow);
@@ -97,6 +95,8 @@ function frame(now) {
 
   sky.update(s, camera.position, t);
   ocean.update(camera.position);
+  vegetation.update(dt, camera.position);
+  grass.update(camera.position, follow.yaw);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }

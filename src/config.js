@@ -10,11 +10,23 @@ export const DAY_LENGTH = 960; // seconds for a full day
 // Terrain shaping anchors (also used by landmarks).
 export const CRIQUE = { angle: -2.75 }; // hidden cove on the west-north-west coast (radians, atan2(z, x))
 export const CASCADE = { x: 128, z: -88, poolX: 116, poolZ: -70 };
-export const SOURCES = { x: 165, z: -150 };
+export const SOURCES = { x: 300, z: -300 };
+
+// The eight places to discover: position and the radius kept clear of vegetation.
+export const LANDMARK_POS = {
+  cascade: { x: 122, z: -80, clear: 22 },
+  crique: { x: -490, z: -203, clear: 26 },
+  cratere: { x: 230, z: -165, clear: 30 },
+  ruines: { x: 300, z: 60, clear: 20 },
+  baobab: { x: -300, z: 150, clear: 16 },
+  epave: { x: -248, z: 341, clear: 18 },
+  pointe: { x: -124, z: -532, clear: 18 },
+  sources: { x: 300, z: -300, clear: 18 },
+};
 
 export const QUALITY = {
-  bas:   { pixelRatio: 1,   grassRadius: 22, grassCount: 6000,  densityMul: 0.5, oceanRes: 128 },
-  moyen: { pixelRatio: 1.5, grassRadius: 35, grassCount: 14000, densityMul: 0.8, oceanRes: 192 },
-  haut:  { pixelRatio: 2,   grassRadius: 50, grassCount: 26000, densityMul: 1,   oceanRes: 256 },
+  bas:   { pixelRatio: 1,   grassRadius: 24, grassCount: 12000, densityMul: 0.5, oceanRes: 128, lodMul: 0.6 },
+  moyen: { pixelRatio: 1.5, grassRadius: 36, grassCount: 30000, densityMul: 0.8, oceanRes: 192, lodMul: 1 },
+  haut:  { pixelRatio: 2,   grassRadius: 50, grassCount: 60000, densityMul: 1,   oceanRes: 256, lodMul: 1.4 },
 };
 export const QUALITY_ORDER = ['bas', 'moyen', 'haut'];

@@ -8,7 +8,7 @@ import { SEED, VOLCANO } from '../config.js';
 const C = {
   sand: [0.96, 0.88, 0.67], wet: [0.80, 0.70, 0.50], under: [0.92, 0.84, 0.62],
   savA: [0.86, 0.72, 0.36], savB: [0.76, 0.60, 0.29], savG: [0.62, 0.66, 0.31],
-  junA: [0.19, 0.50, 0.21], junB: [0.28, 0.60, 0.24], junD: [0.13, 0.37, 0.17],
+  junA: [0.17, 0.42, 0.18], junB: [0.24, 0.50, 0.21], junD: [0.12, 0.30, 0.14], litter: [0.36, 0.33, 0.18],
   forA: [0.29, 0.47, 0.24], forM: [0.42, 0.56, 0.27],
   volR: [0.21, 0.19, 0.19], volA: [0.38, 0.33, 0.31], volH: [0.45, 0.22, 0.15],
   cliffR: [0.58, 0.55, 0.50], cliffG: [0.52, 0.64, 0.33], rock: [0.55, 0.49, 0.41],
@@ -26,7 +26,7 @@ export function groundColor(x, z, h, slope) {
   const v = nCol(x / 70, z / 70) * 0.5 + 0.5;
   const v2 = nCol2(x / 23, z / 23) * 0.5 + 0.5;
   let sav = mixc(mixc(C.savA, C.savB, v), C.savG, smooth(0.32, 0.46, m) * 0.7);
-  let jun = mixc(mixc(C.junA, C.junB, v), C.junD, v2 * 0.55);
+  let jun = mixc(mixc(mixc(C.junA, C.junB, v), C.junD, v2 * 0.55), C.litter, Math.max(0, v2 - 0.62) * 1.2);
   let c = mixc(sav, jun, smooth(0.40, 0.52, m));
   c = mixc(c, mixc(C.forA, C.forM, v2), smooth(36, 58, h));
   const dv = Math.hypot(x - VOLCANO.x, z - VOLCANO.z);

@@ -94,7 +94,7 @@ export function biomeAt(x, z, h = heightAt(x, z)) {
   const g = regionAt(x, z);
   if (h < 0) return g.south > 0.5 && g.dc < 165 ? 'lagon' : 'ocean';
   const dv = Math.hypot(x - VOLCANO.x, z - VOLCANO.z);
-  if (dv < 230 && h > 118) return 'volcan';
+  if (dv < 230 && h > 105) return 'volcan';
   if (g.north * (1 - g.cove) > 0.5 && g.dc > -70) return 'falaises';
   if (h < 2.5) return 'plage';
   if (h > 52 || (dv < 320 && h > 38)) return 'foret';
@@ -134,4 +134,14 @@ export function sampleNormal(hf, x, z) {
   const nx = -hx, ny = 2 * e, nz = -hz;
   const l = Math.hypot(nx, ny, nz);
   return [nx / l, ny / l, nz / l];
+}
+
+/** Start point: south beach, a little west, facing the lagoon. Works with any height function. */
+export function findSpawn(height = heightAt) {
+  const th = Math.PI / 2 + 0.18;
+  const dx = Math.cos(th), dz = Math.sin(th);
+  let r = 50;
+  while (r < 700 && height(dx * r, dz * r) > 1.4) r += 2;
+  r -= 10;
+  return { x: dx * r, z: dz * r, yaw: Math.atan2(-dx, -dz) };
 }

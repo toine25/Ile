@@ -31,16 +31,20 @@ export function createFollowCamera(cam) {
       const ty = player.pos[1] + (player.mode === 'swim' ? 1.5 : 1.55);
       const bx = Math.sin(this.yaw), bz = Math.cos(this.yaw);
       const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
-      // Pull in when terrain blocks the line of sight.
+      // Lift the camera above rising ground first; pull in only if a ridge blocks the view.
+      const fx = tx + bx * cp * this.dist, fz = tz + bz * cp * this.dist;
+      const lift = Math.max(0, env.height(fx, fz) + 0.9 - (ty + sp * this.dist));
       let want = this.dist;
-      for (let i = 1; i <= 8; i++) {
-        const f = (i / 8) * this.dist;
-        const px = tx + bx * cp * f, pz = tz + bz * cp * f, py = ty + sp * f;
-        if (env.height(px, pz) + 0.5 > py) { want = Math.max(1.6, f - 0.6); break; }
+      for (let i = 1; i < 8; i++) {
+        const f = i / 8;
+        const px = tx + bx * cp * this.dist * f, pz = tz + bz * cp * this.dist * f;
+        const py = ty + (sp * this.dist + lift) * f;
+        if (env.height(px, pz) + 0.4 > py) { want = Math.max(1.8, this.dist * f - 0.6); break; }
       }
       this.curDist += (want - this.curDist) * Math.min(1, dt * (want < this.curDist ? 12 : 3));
-      const d = this.curDist;
-      let x = tx + bx * cp * d, z = tz + bz * cp * d, y = ty + sp * d;
+      this.curLift = (this.curLift || 0) + (lift - (this.curLift || 0)) * Math.min(1, dt * 6);
+      const d = this.curDist, k = d / this.dist;
+      let x = tx + bx * cp * d, z = tz + bz * cp * d, y = ty + sp * d + this.curLift * k;
       y = Math.max(y, env.height(x, z) + 0.6, env.wave(x, z, env.t) + 0.45);
       this.pos[0] = x; this.pos[1] = y; this.pos[2] = z;
       cam.position.set(x, y, z);
