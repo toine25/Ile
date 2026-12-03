@@ -195,3 +195,10 @@ inventaire de la section 2 sont donc levés. Restent exclus : combat, ennemis, m
 - **Arbres, 3e passe** (tes priorités) : plusieurs formes par espèce (jeune, vieux, penché),
   un sous-bois de jungle plus dense (grandes feuilles, racines, lianes, fleurs), des feuilles
   plus grandes et plus nettes de près.
+- **Son et musique** (ajout) : une musique originale douce et contemplative, composée en direct
+  par le jeu (piano et nappes, notes espacées, silences ; plus sombre et feutrée la nuit,
+  quelques notes de plus quand on découvre un lieu), jamais une reprise d'un jeu existant. Des
+  bruitages pour tout : pas selon le sol (sable, herbe, roche, bois, eau), nage, saut et
+  réception, souffle après la course, vagues, vent dans les arbres, oiseaux le jour, insectes et
+  grenouilles la nuit, grondement du volcan, cascade, crépitement du feu, coups de hache et de
+  marteau, cueillette.
