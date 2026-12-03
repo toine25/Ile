@@ -1,0 +1,63 @@
+// The island's animals. createFauna(scene, env) → {update(dt, t, playerPos, tod), targets()}.
+// targets() lists the animals that can be seen right now, each with a discovery radius r.
+import * as THREE from 'three';
+import { SEED } from '../config.js';
+import { mulberry32 } from '../world/noise.js';
+import { findSpawn } from '../world/terrain.js';
+import { createToonMaterial } from '../world/shading.js';
+import { createSpray, isDay } from './common.js';
+import { createBirds } from './birds.js';
+import { createSea } from './sea.js';
+import { createGround } from './ground.js';
+import { createInsects } from './insects.js';
+
+export const FAUNA_IDS = ['mouette', 'fou', 'perroquet', 'tortue', 'crabe', 'poissons', 'gazelle', 'flamant', 'papillon', 'luciole', 'dauphin', 'baleine'];
+
+/** Where each animal lives: land (never in water deeper than 0.3 m), sea (never on land), shore, shallow water, or air. */
+export const FAUNA_KIND = {
+  mouette: 'air', fou: 'air', perroquet: 'air', tortue: 'shore', crabe: 'land', poissons: 'sea',
+  gazelle: 'land', flamant: 'shallow', papillon: 'land', luciole: 'land', dauphin: 'sea', baleine: 'sea',
+};
+
+export function createFauna(scene, env) {
+  const group = new THREE.Group();
+  group.name = 'fauna';
+  scene.add(group);
+  const mats = { solid: createToonMaterial(), thin: createToonMaterial({ doubleSide: true }), bright: createToonMaterial({ emissive: 0.45 }) };
+  const ctx = {
+    env, rand: mulberry32(SEED ^ 0x5eed), spawn: findSpawn(env.height), spray: null,
+    t: 0, tod: 0.5, day: true, px: 0, py: 0, pz: 0, speed: 0,
+  };
+  ctx.spray = createSpray(group, mats.bright);
+  const birds = createBirds(group, mats, ctx);
+  const sea = createSea(group, mats, ctx);
+  const ground = createGround(group, mats, ctx);
+  const insects = createInsects(group, mats, ctx);
+  const parts = [birds, sea, ground, insects];
+  let last = null;
+
+  return {
+    group,
+    /** Test helper: make the dolphins or the whale show up now. */
+    force(id) { sea.force(id); },
+    /** Fireflies size: call with the drawing-buffer height in pixels and the vertical FOV in degrees. */
+    resize(pixelHeight, fovDeg) { insects.setScale(pixelHeight / (2 * Math.tan((fovDeg * Math.PI) / 360))); },
+    update(dt, t, p, tod) {
+      // Explorer speed from successive positions (a teleport counts as standing still).
+      if (last && dt > 0) {
+        const v = Math.hypot(p[0] - last[0], p[2] - last[2]) / dt;
+        ctx.speed += ((v > 30 ? 0 : v) - ctx.speed) * (1 - Math.exp(-10 * dt));
+      }
+      last = [p[0], p[1], p[2]];
+      ctx.px = p[0]; ctx.py = p[1]; ctx.pz = p[2];
+      ctx.t = t; ctx.tod = tod; ctx.day = isDay(tod);
+      for (const g of parts) g.update(dt);
+      ctx.spray.update(dt);
+    },
+    targets() {
+      const out = [];
+      for (const g of parts) g.targets(out);
+      return out;
+    },
+  };
+}
