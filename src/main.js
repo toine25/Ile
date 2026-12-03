@@ -5,6 +5,7 @@ import { createTerrainMesh } from './world/terrainMesh.js';
 import { createSky, skyState, applySkyToUniforms } from './world/sky.js';
 import { createDayCycle } from './game/daycycle.js';
 import { U } from './world/shading.js';
+import { createOcean, makeHeightTexture } from './world/ocean.js';
 
 THREE.ColorManagement.enabled = false;
 
@@ -22,6 +23,10 @@ scene.add(terrain);
 const sky = createSky();
 scene.add(sky.group);
 const day = createDayCycle(0.3);
+const heightTex = makeHeightTexture(hf);
+const ocean = createOcean(hf, heightTex, quality.oceanRes);
+scene.add(ocean.mesh);
+renderer.setClearColor(0x0b4f8a);
 
 const view = { pos: new THREE.Vector3(-120, 140, 760), look: new THREE.Vector3(60, 40, 0) };
 
@@ -47,6 +52,7 @@ function frame(now) {
   camera.position.copy(view.pos);
   camera.lookAt(view.look);
   sky.update(s, camera.position, t);
+  ocean.update(camera.position);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
