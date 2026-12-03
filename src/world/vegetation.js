@@ -2,7 +2,7 @@
 import { FLORA, DENSITY } from './flora.js';
 import { heightAt, biomeAt, regionAt, findSpawn } from './terrain.js';
 import { mulberry32 } from './noise.js';
-import { LANDMARK_POS } from '../config.js';
+import { LANDMARK_POS, POOLS, TERRACES } from '../config.js';
 
 const CELL = 7.5;
 const UNDERSTORY = {
@@ -16,7 +16,7 @@ export function scatter(seed, densityMul) {
   const rand = mulberry32(seed);
   const out = [];
   const sp = findSpawn();
-  const landmarks = [...Object.values(LANDMARK_POS), { x: sp.x, z: sp.z, clear: 16 }];
+  const landmarks = [...Object.values(LANDMARK_POS), ...POOLS.map((p) => ({ x: p.x, z: p.z, clear: p.r + 4 })), { x: sp.x, z: sp.z, clear: 16 }];
   for (let gz = -700; gz <= 700; gz += CELL) {
     for (let gx = -700; gx <= 700; gx += CELL) {
       const x = gx + (rand() - 0.5) * CELL * 0.9;
@@ -290,6 +290,7 @@ export function makeGrassMask(hf, res = 257) {
     const h = sampleHeight(hf, x, z);
     if (h < 0.3) continue;
     const b = biomeAt(x, z, h);
+    if (POOLS.some((p) => Math.hypot(x - p.x, z - p.z) < p.r + 1.5) || TERRACES.some((t) => Math.hypot(x - t.x, z - t.z) < 10)) continue;
     const slope = Math.hypot(sampleHeight(hf, x + 3, z) - sampleHeight(hf, x - 3, z), sampleHeight(hf, x, z + 3) - sampleHeight(hf, x, z - 3)) / 6;
     const d = (DENS[b] || 0) * Math.max(0, 1 - Math.max(0, slope - 0.5) * 2) * Math.min(1, (h - 0.3) / 1.6);
     const gold = b === 'savane' ? 1 : b === 'falaises' ? 0.3 : b === 'plage' ? 0.6 : 0;

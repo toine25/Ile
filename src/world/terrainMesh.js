@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { U, COMMON_GLSL } from './shading.js';
 import { createNoise2D } from './noise.js';
 import { moistureAt, regionAt } from './terrain.js';
-import { SEED, VOLCANO } from '../config.js';
+import { SEED, VOLCANO, SOURCES } from '../config.js';
 
 const C = {
   sand: [0.96, 0.88, 0.67], wet: [0.80, 0.70, 0.50], under: [0.92, 0.84, 0.62],
@@ -12,6 +12,7 @@ const C = {
   forA: [0.29, 0.47, 0.24], forM: [0.42, 0.56, 0.27],
   volR: [0.21, 0.19, 0.19], volA: [0.38, 0.33, 0.31], volH: [0.45, 0.22, 0.15],
   cliffR: [0.58, 0.55, 0.50], cliffG: [0.52, 0.64, 0.33], rock: [0.55, 0.49, 0.41],
+  travW: [0.90, 0.84, 0.72], travO: [0.80, 0.55, 0.32],
 };
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
@@ -38,6 +39,9 @@ export function groundColor(x, z, h, slope) {
   c = mixc(c, mixc(C.cliffG, C.cliffR, smooth(0.25, 0.5, slope)), cliff);
   const rockW = smooth(0.32, 0.55, slope) * (1 - cliff);
   c = mixc(c, vol > 0.5 ? C.volR : C.rock, rockW);
+  // Hot springs: mineral terraces, cream near the water, rusty further out.
+  const ds = Math.hypot(x - SOURCES.x - 12, z - SOURCES.z - 6);
+  if (ds < 42) c = mixc(c, mixc(C.travW, C.travO, smooth(0.35, 0.7, v2 * 0.6 + ds / 60)), smooth(42, 26, ds) * (1 - smooth(0.55, 0.9, slope) * 0.6));
   const beach = 1 - smooth(1.2, 3.0, h);
   c = mixc(c, mixc(C.wet, C.sand, smooth(0.0, 0.9, h)), beach * (1 - cliff * 0.8));
   return c;
@@ -81,6 +85,11 @@ void main() {
     float c = caustic(vWorld.xz * 0.16, uTime * 1.2) + 0.6 * caustic(vWorld.xz * 0.31 + 3.0, uTime * 1.6);
     lit += vec3(0.75, 0.95, 0.9) * c * 0.22 * exp(-depth * 0.22) * (1.0 - uNight * 0.85) * uSunColor.g;
     lit = mix(lit, vec3(0.08, 0.42, 0.52) * (uAmbient + uSunColor * 0.4), 1.0 - exp(-depth * 0.11));
+  }
+  // Lava lake light on the crater walls, strongest at night.
+  if (uLava.w > 0.0) {
+    float lg = exp(-max(0.0, length(vWorld - uLava.xyz) - uLava.w) / 20.0);
+    lit += vec3(1.0, 0.36, 0.1) * lg * (0.3 + 0.7 * uNight) * 0.85;
   }
   gl_FragColor = vec4(applyFog(lit, length(vWorld - cameraPosition)), 1.0);
 }`;

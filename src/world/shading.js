@@ -13,6 +13,9 @@ export const U = {
   uFogDensity: { value: 1 / 1150 },
   uNight: { value: 0 },
   uWind: { value: new THREE.Vector2(0.8, 0.3) },
+  uPlayer: { value: new THREE.Vector3(0, 0, 0) },
+  uCove: { value: new THREE.Vector4(0, 0, 1, 0) },  // x, z, radius, strength of the night glow
+  uLava: { value: new THREE.Vector4(0, 0, 0, 0) },  // x, y, z, radius of the lava lake (0 = none)
 };
 
 export const COMMON_GLSL = /* glsl */ `
@@ -27,6 +30,9 @@ uniform vec3 uFogColor;
 uniform float uFogDensity;
 uniform float uNight;
 uniform vec2 uWind;
+uniform vec3 uPlayer;
+uniform vec4 uCove;
+uniform vec4 uLava;
 
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);

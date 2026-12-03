@@ -68,9 +68,10 @@ export function stepPlayer(s, input, camYaw, dt, env) {
 
   let nx = x + (s.vel[0] + ex) * dt, nz = z + (s.vel[2] + ez) * dt;
   // Solid trunks and rocks: push out along the contact normal so the player slides around them.
-  if (env.colliders && s.mode !== 'swim') {
+  if (env.colliders) {
     for (let pass = 0; pass < 2; pass++) {
       for (const c of env.colliders(nx, nz)) {
+        if (s.mode === 'swim' && !c.sea) continue;
         const ox = nx - c.x, oz = nz - c.z, min = c.r + PLAYER_RADIUS;
         const d2 = ox * ox + oz * oz;
         if (d2 >= min * min) continue;

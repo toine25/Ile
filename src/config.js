@@ -24,6 +24,17 @@ export const LANDMARK_POS = {
   sources: { x: 300, z: -300, clear: 18 },
 };
 
+// Water carved into the slopes: terrain.js digs each basin and its rim, landmarks.js fills it.
+// The hot springs step down the volcano flank along the contour, 1 m lower each.
+export const POOLS = [
+  { id: 'cascade', x: 116, z: -70, r: 9, level: 49.5, depth: 1.3 },
+  { id: 'source1', x: 300, z: -300, r: 4, level: 107.2, depth: 0.9 },
+  { id: 'source2', x: 311.3, z: -292.6, r: 4, level: 106.2, depth: 0.9 },
+  { id: 'source3', x: 324.7, z: -290.7, r: 4, level: 105.2, depth: 0.9 },
+];
+// Level ground for built places.
+export const TERRACES = [{ id: 'ruines', x: 300, z: 60, r: 13, level: 18.5 }];
+
 export const QUALITY = {
   bas:   { pixelRatio: 1,   grassRadius: 24, grassCount: 12000, densityMul: 0.5, oceanRes: 128, lodMul: 0.6 },
   moyen: { pixelRatio: 1.5, grassRadius: 36, grassCount: 30000, densityMul: 0.8, oceanRes: 192, lodMul: 1 },

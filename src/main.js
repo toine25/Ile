@@ -15,6 +15,7 @@ import { createQualityMonitor } from './game/quality.js';
 import { buildColliders } from './world/colliders.js';
 import { createMinimap } from './ui/minimap.js';
 import { createFauna } from './fauna/index.js';
+import { createLandmarks } from './world/landmarks.js';
 
 THREE.ColorManagement.enabled = false;
 
@@ -55,9 +56,13 @@ async function init() {
   await setLoad('Les herbes ondulent…', 0.85);
   const grass = createGrass(hf, heightTex, makeGrassMask(hf), quality);
   scene.add(grass.group);
+  await setLoad('Des lieux secrets s’éveillent…', 0.9);
+  const landmarks = createLandmarks(hf);
+  scene.add(landmarks.group);
+  for (const c of landmarks.colliders) colliders.add(c);
 
   const env = {
-    height: (x, z) => sampleHeight(hf, x, z),
+    height: (x, z) => { const g = sampleHeight(hf, x, z), f = landmarks.floor(x, z); return f > g ? f : g; },
     wave: (x, z, t) => waveHeightAt(x, z, t, Math.max(0, -sampleHeight(hf, x, z))),
     t: 0,
     colliders: (x, z) => colliders.query(x, z),
@@ -178,6 +183,8 @@ async function init() {
     stepPlayer(player, inp, follow.yaw, dt, env);
     model.animate(player, dt, env.height(player.pos[0], player.pos[2]));
 
+    U.uPlayer.value.set(player.pos[0], player.pos[1], player.pos[2]);
+    landmarks.update(t, day.tod);
     fauna.update(dt, t, player.pos, day.tod);
     if (free.track) {
       // Test helper: keep the camera on the nearest animal of one species.
@@ -238,16 +245,16 @@ async function init() {
 
   window.__ile = {
     ready: true,
-    hf, day, player, follow, monitor, minimap, colliders, view, setMap, fauna,
+    hf, day, player, follow, monitor, minimap, colliders, view, setMap, fauna, landmarks,
     applyQuality,
     setView(v) {
       free.track = v.track ? { id: v.track, off: v.off || [6, 2.5, 6] } : null;
       if (v.track) free.on = true;
-      if (v.pos) { free.on = true; free.pos.set(...v.pos); free.look.set(...(v.look || [0, 0, 0])); }
       if (v.player) {
         free.on = false;
         Object.assign(player, createPlayerState(v.player[0], v.player[1], env));
       }
+      if (v.pos) { free.on = true; free.pos.set(...v.pos); free.look.set(...(v.look || [0, 0, 0])); }
       if (v.yaw !== undefined) { follow.yaw = v.yaw; player.yaw = v.yaw + Math.PI; }
       if (v.pitch !== undefined) follow.pitch = v.pitch;
       if (v.tod !== undefined) day.tod = v.tod;

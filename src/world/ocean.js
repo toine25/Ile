@@ -135,6 +135,18 @@ void main() {
 
   float alpha = mix(0.38, 0.96, smoothstep(0.2, 7.0, depth));
   alpha = max(max(alpha, foam), fres);
+
+  // Hidden cove: plankton glow at night, brighter in the surf and where the explorer stirs the water.
+  float inCove = (1.0 - smoothstep(uCove.z * 0.55, uCove.z, length(vWorld.xz - uCove.xy))) * uCove.w * uNight;
+  if (inCove > 0.001) {
+    vec2 q = mat2(0.8, -0.6, 0.6, 0.8) * vWorld.xz;
+    float sp = smoothstep(0.62, 0.86, vnoise(q * 1.7 + vec2(uTime * 0.5, -uTime * 0.35)) * 0.6 + vnoise(q * 4.3 - uTime * 0.3) * 0.4)
+      * (0.55 + 0.45 * sin(uTime * 3.0 + vWorld.x * 4.0));
+    float stir = exp(-pow(length(vWorld.xz - uPlayer.xz) / 3.2, 2.0)) * step(uPlayer.y, 1.6);
+    vec3 glow = vec3(0.12, 0.85, 1.0) * (0.22 + sp * 0.9 + stir * 1.8 + foam * 1.2);
+    col += glow * inCove;
+    alpha = max(alpha, min(1.0, inCove * (0.55 + stir)));
+  }
   float fogA = 1.0 - exp(-pow(vDist * uFogDensity, 2.0));
   gl_FragColor = vec4(applyFog(col, vDist), max(alpha, fogA));
 }`;

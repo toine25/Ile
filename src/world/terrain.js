@@ -1,6 +1,6 @@
 // Island relief and biomes. Pure functions of (x, z).
 import { createNoise2D, fbm } from './noise.js';
-import { SEED, VOLCANO, TERRAIN_SIZE, CRIQUE, CASCADE, SOURCES } from '../config.js';
+import { SEED, VOLCANO, TERRAIN_SIZE, CRIQUE, POOLS, TERRACES } from '../config.js';
 
 const nCoast = createNoise2D(SEED);
 const nHills = createNoise2D(SEED + 1);
@@ -78,9 +78,25 @@ export function heightAt(x, z) {
   h += 0.6 * nDetail(x / 22, z / 22) * smoothstep(1, 6, h);
   // Volcano cone blended over the land.
   h = smax(h, volcanoHeight(x, z), 18);
-  // Waterfall pool and hot-spring basins.
-  h -= 4.5 * Math.exp(-(((x - CASCADE.poolX) ** 2 + (z - CASCADE.poolZ) ** 2) / (12 * 12)));
-  h -= 1.8 * Math.exp(-(((x - SOURCES.x) ** 2 + (z - SOURCES.z) ** 2) / (9 * 9)));
+  return carve(h, x, z);
+}
+
+// Places shaped by hand: level terraces, then pools from the lowest to the highest so an upper
+// pool's rim always wins over the bank of the pool below it.
+const POOLS_UP = [...POOLS].sort((a, b) => a.level - b.level);
+const POOL_RIM = 2.5, POOL_BLEND = 6;
+function carve(h, x, z) {
+  for (const t of TERRACES) {
+    const d = Math.hypot(x - t.x, z - t.z);
+    if (d < t.r + 12) h = lerp(t.level, h, smoothstep(t.r, t.r + 12, d));
+  }
+  for (const p of POOLS_UP) {
+    const d = Math.hypot(x - p.x, z - p.z);
+    if (d >= p.r + POOL_RIM + POOL_BLEND) continue;
+    const bowl = p.level - p.depth * Math.max(0, 1 - (d / p.r) ** 2);
+    const inner = lerp(bowl, p.level + 0.5, smoothstep(p.r - 0.8, p.r + 0.6, d));
+    h = lerp(inner, h, smoothstep(p.r + POOL_RIM, p.r + POOL_RIM + POOL_BLEND, d));
+  }
   return h;
 }
 
