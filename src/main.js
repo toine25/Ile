@@ -8,6 +8,7 @@ import { U } from './world/shading.js';
 import { createOcean, makeHeightTexture, waveHeightAt } from './world/ocean.js';
 import { createPlayerState, stepPlayer } from './player/movement.js';
 import { createPlayerModel } from './player/model.js';
+import { createTraces } from './player/traces.js';
 import { createFollowCamera } from './player/camera.js';
 import { createInput } from './input.js';
 import { scatter, createVegetation, createGrass, makeGrassMask } from './world/vegetation.js';
@@ -81,6 +82,19 @@ async function init() {
   const player = createPlayerState(spawn.x, spawn.z, env);
   const model = createPlayerModel();
   scene.add(model.group, model.shadow);
+  const traces = createTraces(scene, env, (x, z) => { const g = env.height(x, z); return g > 0.05 && biomeAt(x, z, g) === 'plage'; });
+  const animCtx = { ground: env.height, water: (x, z) => env.wave(x, z, env.t), t: 0, look: null };
+  // The explorer glances at the closest animal in front of them.
+  let lookT = 0;
+  function pickLook() {
+    let best = null, bd = 14 * 14;
+    const fx = Math.sin(player.yaw), fz = Math.cos(player.yaw);
+    for (const a of fauna.targets()) {
+      const dx = a.x - player.pos[0], dz = a.z - player.pos[2], d = dx * dx + dz * dz;
+      if (d < bd && d > 0.6 && dx * fx + dz * fz > -0.2 * Math.sqrt(d)) { bd = d; best = a; }
+    }
+    animCtx.look = best ? [best.x, best.y !== undefined ? best.y : env.height(best.x, best.z) + 0.3, best.z] : null;
+  }
   const follow = createFollowCamera(camera);
   follow.yaw = spawn.yaw;
   player.yaw = spawn.yaw + Math.PI;
@@ -226,12 +240,23 @@ async function init() {
     U.uTime.value = t;
 
     const live = state === 'play' && !mapOpen && !journal.isOpen;
-    const mv = live ? input.move : { x: 0, y: 0 };
-    const inp = { mx: mv.x, mz: mv.y, run: live && input.run, jump: live && input.consumeJump() };
+    let mv = live ? input.move : { x: 0, y: 0 };
+    // A gesture holds the explorer in place; moving ends a loop (sitting, sleeping) or a stretch.
+    if (model.busy && Math.hypot(mv.x, mv.y) > 0.2 && (model.action === 'stretch' || model.action === 'sit' || model.action === 'sleep')) model.cancel();
+    if (model.busy) mv = { x: 0, y: 0 };
+    const drive = TEST && window.__ile && window.__ile.drive; // test helper: a steady joystick
+    if (drive && !model.busy) mv = drive;
+    const inp = { mx: mv.x, mz: mv.y, run: (live && input.run) || !!(drive && drive.run), jump: live && !model.busy && input.consumeJump() };
     const look = input.consumeLook();
     if (live) follow.look(look.dx, look.dy);
     stepPlayer(player, inp, follow.yaw, dt, env);
-    model.animate(player, dt, env.height(player.pos[0], player.pos[2]));
+    animCtx.t = t;
+    lookT -= dt;
+    if (lookT <= 0) { lookT = 0.4; pickLook(); }
+    model.animate(player, dt, animCtx);
+    for (const e of model.events) traces.event(e, model, player);
+    model.events.length = 0;
+    traces.update(dt, player, model);
 
     U.uPlayer.value.set(player.pos[0], player.pos[1], player.pos[2]);
     landmarks.update(t, day.tod);
@@ -299,7 +324,7 @@ async function init() {
 
   window.__ile = {
     ready: true,
-    hf, day, player, follow, monitor, minimap, colliders, view, setMap, fauna, landmarks, disc, journal, toasts, save,
+    hf, day, player, follow, monitor, minimap, colliders, view, setMap, fauna, landmarks, disc, journal, toasts, save, model, traces, input,
     applyQuality,
     setView(v) {
       free.track = v.track ? { id: v.track, off: v.off || [6, 2.5, 6] } : null;

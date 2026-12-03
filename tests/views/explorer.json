@@ -1,0 +1,314 @@
+[
+ {
+  "name": "E-face",
+  "eval": "document.querySelectorAll('#hud,#toasts,#bBook,#mini').forEach(e=>e.style.visibility='hidden');window.__ile.drive=null",
+  "player": [
+   -77.7,
+   436
+  ],
+  "yaw": 3.141592653589793,
+  "tod": 0.36,
+  "pos": [
+   -77.25,
+   3.18,
+   436.95
+  ],
+  "look": [
+   -77.7,
+   3.08,
+   436
+  ],
+  "wait": 1600
+ },
+ {
+  "name": "E-corps",
+  "player": [
+   -77.7,
+   436
+  ],
+  "yaw": 3.141592653589793,
+  "pos": [
+   -76.7,
+   2.71,
+   438.7
+  ],
+  "look": [
+   -77.7,
+   2.41,
+   436
+  ],
+  "wait": 1200
+ },
+ {
+  "name": "E-mains",
+  "player": [
+   -77.7,
+   436
+  ],
+  "yaw": 3.141592653589793,
+  "pos": [
+   -78.25,
+   2.51,
+   436.55
+  ],
+  "look": [
+   -77.9,
+   2.34,
+   436
+  ],
+  "wait": 1000
+ },
+ {
+  "name": "E-pieds",
+  "player": [
+   -77.7,
+   436
+  ],
+  "yaw": 3.141592653589793,
+  "pos": [
+   -77.35000000000001,
+   1.94,
+   436.95
+  ],
+  "look": [
+   -77.7,
+   1.6400000000000001,
+   436.05
+  ],
+  "wait": 1000
+ },
+ {
+  "name": "E-dos",
+  "player": [
+   -77.7,
+   436
+  ],
+  "yaw": 3.141592653589793,
+  "pos": [
+   -78.3,
+   2.96,
+   434.4
+  ],
+  "look": [
+   -77.7,
+   2.66,
+   436
+  ],
+  "wait": 1000
+ },
+ {
+  "name": "E-marche",
+  "eval": "window.__ile.drive={x:0,y:1}",
+  "player": [
+   -83.5,
+   438
+  ],
+  "yaw": -1.5707963267948966,
+  "pos": [
+   -78.3,
+   2.26,
+   441.2
+  ],
+  "look": [
+   -78.3,
+   2.11,
+   438
+  ],
+  "wait": 1300
+ },
+ {
+  "name": "E-course",
+  "eval": "window.__ile.drive={x:0,y:1,run:true}",
+  "player": [
+   -89,
+   438
+  ],
+  "yaw": -1.5707963267948966,
+  "pos": [
+   -77.6,
+   2.3,
+   441.6
+  ],
+  "look": [
+   -77.6,
+   2.1,
+   438
+  ],
+  "wait": 1350
+ },
+ {
+  "name": "E-traces",
+  "eval": "window.__ile.drive=null",
+  "pos": [
+   -81.5,
+   4.2,
+   440.6
+  ],
+  "look": [
+   -81.5,
+   1.0,
+   437.8
+  ],
+  "wait": 600
+ },
+ {
+  "name": "E-saut",
+  "eval": "window.__ile.drive={x:0,y:1};setTimeout(()=>window.__ile.input.jump(),700)",
+  "player": [
+   -84,
+   438
+  ],
+  "yaw": -1.5707963267948966,
+  "pos": [
+   -79.5,
+   2.3,
+   442
+  ],
+  "look": [
+   -79.5,
+   2.2,
+   438
+  ],
+  "wait": 1000
+ },
+ {
+  "name": "E-patauge",
+  "eval": "window.__ile.drive={x:0,y:1}",
+  "player": [
+   -84,
+   452
+  ],
+  "yaw": -1.5707963267948966,
+  "pos": [
+   -79.2,
+   0.9,
+   455.2
+  ],
+  "look": [
+   -79.2,
+   0.2,
+   452
+  ],
+  "wait": 1600
+ },
+ {
+  "name": "E-surplace",
+  "eval": "window.__ile.drive=null",
+  "player": [
+   -78,
+   470
+  ],
+  "yaw": 3.141592653589793,
+  "pos": [
+   -77.4,
+   0.75,
+   472.0
+  ],
+  "look": [
+   -78,
+   0.2,
+   470
+  ],
+  "wait": 2200
+ },
+ {
+  "name": "E-brasse",
+  "eval": "window.__ile.drive={x:0,y:1}",
+  "player": [
+   -83,
+   470
+  ],
+  "yaw": -1.5707963267948966,
+  "pos": [
+   -78.5,
+   1.1,
+   473.4
+  ],
+  "look": [
+   -78.5,
+   -0.1,
+   470
+  ],
+  "wait": 1800
+ },
+ {
+  "name": "E-crawl",
+  "eval": "window.__ile.drive={x:0,y:1,run:true}",
+  "player": [
+   -85,
+   470
+  ],
+  "yaw": -1.5707963267948966,
+  "pos": [
+   -78.5,
+   1.2,
+   473.6
+  ],
+  "look": [
+   -78.5,
+   -0.1,
+   470
+  ],
+  "wait": 1800
+ },
+ {
+  "name": "E-cueillir",
+  "eval": "window.__ile.drive=null;window.__ile.model.act('pick')",
+  "player": [
+   -77.7,
+   436
+  ],
+  "yaw": -1.5707963267948966,
+  "pos": [
+   -77.7,
+   2.56,
+   438.4
+  ],
+  "look": [
+   -77.7,
+   2.16,
+   436
+  ],
+  "wait": 700
+ },
+ {
+  "name": "E-manger",
+  "eval": "window.__ile.model.act('eat');window.__ile.model.hold('fruit')",
+  "player": [
+   -77.7,
+   436
+  ],
+  "yaw": 2.356194490192345,
+  "pos": [
+   -77.4,
+   3.06,
+   437.6
+  ],
+  "look": [
+   -77.7,
+   2.8600000000000003,
+   436
+  ],
+  "wait": 1250
+ },
+ {
+  "name": "E-hache",
+  "eval": "window.__ile.model.hold('axe');window.__ile.model.act('chop')",
+  "player": [
+   -77.7,
+   436
+  ],
+  "yaw": -1.5707963267948966,
+  "pos": [
+   -77.10000000000001,
+   2.76,
+   438.6
+  ],
+  "look": [
+   -77.7,
+   2.56,
+   436
+  ],
+  "wait": 900
+ }
+]
