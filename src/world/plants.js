@@ -1,20 +1,30 @@
-// Procedural plant geometries in the animated-film style. Each builder returns {hi, lo}
-// (lo may be null). Attributes: position, normal, color, aSway (0 base → 1 tips), aLeaf (0 wood, 1 leaf).
+// Procedural plant geometries in the animated-film style. Each builder returns one geometry for
+// near (lod = true) or far views. Attributes: position, normal, color, aSway (0 base → 1 tips),
+// aLeaf (0 wood, 1 leaf) and aUV, which tells the shader what surface it paints:
+//   x < 0 : -1 bark or foliage (by aLeaf), -2 stone;
+//   x ≥ 0 : a leaf blade, x = kind + s (s = 0 at the stalk → 1 at the tip), y = −1…1 across the blade.
 import * as THREE from 'three';
 import { mulberry32 } from './noise.js';
 
-const V = (x, y, z) => new THREE.Vector3(x, y, z);
+export const BLADE = { none: -1, stone: -2, palm: 0, banana: 2, fern: 4, plain: 6 };
+/** Species with leaf blades (their material cuts leaflets out of the blades). */
+export const BLADE_TYPES = new Set(['cocotier', 'bananier', 'fougere', 'heliconia']);
 
-/** Accumulates triangles with per-vertex colour, sway and leaf values. */
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const UP = V(0, 1, 0);
+const NONE = [BLADE.none, 0];
+
+/** Accumulates triangles with per-vertex colour, sway, leaf and blade values. */
 class Builder {
-  constructor() { this.p = []; this.n = []; this.c = []; this.s = []; this.l = []; }
-  tri(a, b, c, na, nb, nc, ca, cb, cc, sa, sb, sc, leaf) {
-    for (const [v, nn, col, sw] of [[a, na, ca, sa], [b, nb, cb, sb], [c, nc, cc, sc]]) {
+  constructor() { this.p = []; this.n = []; this.c = []; this.s = []; this.l = []; this.u = []; }
+  tri(a, b, c, na, nb, nc, ca, cb, cc, sa, sb, sc, leaf, ua = NONE, ub = ua, uc = ua) {
+    for (const [v, nn, col, sw, uv] of [[a, na, ca, sa, ua], [b, nb, cb, sb, ub], [c, nc, cc, sc, uc]]) {
       this.p.push(v.x, v.y, v.z); this.n.push(nn.x, nn.y, nn.z); this.c.push(col[0], col[1], col[2]); this.s.push(sw); this.l.push(leaf);
+      this.u.push(uv[0], uv[1]);
     }
   }
-  /** Add an indexed THREE geometry (already transformed) with colour/sway functions of position. */
-  geo(g, colFn, swayFn, leaf, normalFn) {
+  /** Add a THREE geometry (already transformed) with colour/sway functions of position. */
+  geo(g, colFn, swayFn, leaf, normalFn, uv = NONE) {
     const gi = g.index ? g : null;
     const pos = g.attributes.position, nor = g.attributes.normal;
     const count = gi ? gi.index.count : pos.count;
@@ -28,7 +38,7 @@ class Builder {
         const nn = normalFn ? normalFn(P.clone(), N.clone()) : N.clone();
         vs.push(P.clone()); ns.push(nn); cs.push(colFn(P)); ss.push(swayFn(P));
       }
-      this.tri(vs[0], vs[1], vs[2], ns[0], ns[1], ns[2], cs[0], cs[1], cs[2], ss[0], ss[1], ss[2], leaf);
+      this.tri(vs[0], vs[1], vs[2], ns[0], ns[1], ns[2], cs[0], cs[1], cs[2], ss[0], ss[1], ss[2], leaf, uv);
     }
   }
   build() {
@@ -38,6 +48,7 @@ class Builder {
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
     g.setAttribute('aSway', new THREE.Float32BufferAttribute(this.s, 1));
     g.setAttribute('aLeaf', new THREE.Float32BufferAttribute(this.l, 1));
+    g.setAttribute('aUV', new THREE.Float32BufferAttribute(this.u, 2));
     g.computeBoundingSphere();
     return g;
   }
@@ -45,9 +56,10 @@ class Builder {
 
 const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const scl = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
 
-/** Tapered tube along a path; colFn(t, ring) gives colour along the length. */
-function tube(B, path, r0, r1, seg, colFn, swayFn) {
+/** Tapered tube along a path; radius r0 → r1 (times rFn(t) if given); colFn(t, ring) gives colour. */
+function tube(B, path, r0, r1, seg, colFn, swayFn, rFn) {
   const rings = [];
   for (let i = 0; i < path.length; i++) {
     const p = path[i];
@@ -56,7 +68,7 @@ function tube(B, path, r0, r1, seg, colFn, swayFn) {
     const u = new THREE.Vector3().crossVectors(tng, ref).normalize();
     const w = new THREE.Vector3().crossVectors(tng, u).normalize();
     const t = i / (path.length - 1);
-    const r = r0 + (r1 - r0) * t;
+    const r = (r0 + (r1 - r0) * t) * (rFn ? rFn(t) : 1);
     const ring = [];
     for (let k = 0; k < seg; k++) {
       const a = (k / seg) * Math.PI * 2;
@@ -75,7 +87,7 @@ function tube(B, path, r0, r1, seg, colFn, swayFn) {
   }
 }
 
-/** Soft foliage blob: lumpy sphere whose normals point away from its centre (fluffy shading). */
+/** Small round lump (fruit, flower, berry cluster). */
 function blob(B, rand, center, r, detail, col, opts = {}) {
   const g = new THREE.IcosahedronGeometry(r, detail);
   const pos = g.attributes.position;
@@ -90,20 +102,83 @@ function blob(B, rand, center, r, detail, col, opts = {}) {
   const top = opts.top || scl(col, 1.3), bottom = opts.bottom || scl(col, 0.62);
   B.geo(
     g,
-    (P) => mix(bottom, top, Math.min(1, Math.max(0, (P.y - center.y) / (r * (opts.sy || 1)) * 0.5 + 0.5))),
+    (P) => mix(bottom, top, clamp01((P.y - center.y) / (r * (opts.sy || 1)) * 0.5 + 0.5)),
     opts.sway || (() => 0.8),
     1,
-    (P) => P.sub(center).normalize().lerp(V(0, 1, 0), 0.15).normalize()
+    (P) => P.sub(center).normalize().lerp(UP, 0.15).normalize(),
   );
 }
 
-/** Leaf strip along a curve; width(s) and a V-shaped cross-section, normals facing up. */
-function strip(B, pts, width, colFn, swayFn, vfold = 0.25) {
+// ---- Canopies: a crown of leafy clumps ----------------------------------------------------------
+// Each clump is a lumpy ball whose normals lean toward the crown's own roundness, so the crown lights
+// as one soft volume with bumps; small leaf tufts poke out of the clumps to break the silhouette.
+
+function crownNormal(k, P) {
+  const b = P.clone().sub(k.c);
+  b.y /= k.sy;
+  return b.normalize();
+}
+function crownColor(k, P) {
+  const h = clamp01((P.y - (k.c.y - k.R * k.sy)) / (2 * k.R * k.sy));
+  const b = P.clone().sub(k.c); b.y /= k.sy;
+  const depth = clamp01(b.length() / k.R);
+  return mix(k.bottom, k.top, clamp01(h * 0.7 + depth * 0.45 - 0.12));
+}
+
+function clump(B, rand, p, r, detail, k, sq, tufts) {
+  const g = new THREE.IcosahedronGeometry(r, detail);
+  const pos = g.attributes.position, off = rand() * 100;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i) / r, y = pos.getY(i) / r, z = pos.getZ(i) / r;
+    const n = 1 + 0.2 * Math.sin(x * 3.1 + off) * Math.sin(y * 2.7 + off * 0.5) * Math.sin(z * 3.3 + off * 1.3);
+    pos.setXYZ(i, x * r * n, y * r * n * sq, z * r * n);
+  }
+  g.translate(p.x, p.y, p.z);
+  B.geo(g, (P) => crownColor(k, P), () => k.sway, 1,
+    (P) => P.clone().sub(p).normalize().lerp(crownNormal(k, P), 0.45).addScaledVector(UP, 0.12).normalize());
+  // Leaf sprays lying almost flat on the clump and slanting out past its edge, like overlapping
+  // scales: they soften the silhouette without sticking out as spikes.
+  for (let t = 0; t < tufts; t++) {
+    const d = V(rand() * 2 - 1, rand() * 1.2 - 0.2, rand() * 2 - 1).normalize();
+    const base = p.clone().add(V(d.x * r * 0.86, d.y * r * 0.86 * sq, d.z * r * 0.86));
+    const u = new THREE.Vector3().crossVectors(d, Math.abs(d.y) > 0.9 ? V(1, 0, 0) : UP).normalize();
+    const w = new THREE.Vector3().crossVectors(d, u).normalize();
+    const dir = w.clone().multiplyScalar(rand() < 0.5 ? -1 : 1).addScaledVector(d, 0.45).addScaledVector(UP, -0.2).normalize();
+    const len = r * (0.42 + rand() * 0.18), half = r * (0.2 + rand() * 0.08);
+    const side = new THREE.Vector3().crossVectors(dir, d).normalize();
+    const mid = base.clone().addScaledVector(dir, len * 0.45);
+    const tip = base.clone().addScaledVector(dir, len);
+    const left = mid.clone().addScaledVector(side, -half), right = mid.clone().addScaledVector(side, half);
+    const n = crownNormal(k, base).lerp(d, 0.3).addScaledVector(UP, 0.1).normalize();
+    const cb = crownColor(k, base), ct = scl(cb, 1.1);
+    B.tri(base, left, tip, n, n, n, cb, cb, ct, k.sway, k.sway, k.sway * 1.15, 1);
+    B.tri(base, tip, right, n, n, n, cb, ct, cb, k.sway, k.sway * 1.15, k.sway, 1);
+  }
+}
+
+/**
+ * A crown around c with radius R (squashed to sy vertically): a core plus n clumps on the
+ * upper part of the crown's surface (from the top down to lowY, −1…1).
+ */
+function crown(B, rand, c, R, o) {
+  const k = { c, R, sy: o.sy ?? 0.75, top: o.top || scl(o.col, 1.35), bottom: o.bottom || scl(o.col, 0.52), sway: o.sway ?? 0.8 };
+  const detail = o.detail ?? 1, n = o.n ?? 9, rc = o.rc ?? R * 0.45, lowY = o.lowY ?? -0.35, csq = o.csq ?? 0.85;
+  clump(B, rand, c, R * (o.core ?? 0.74), o.coreDetail ?? detail, k, k.sy, 0);
+  const reach = R - rc * 0.55;
+  for (let i = 0; i < n; i++) {
+    const y = 1 - ((i + 0.5) / n) * (1 - lowY), rr = Math.sqrt(Math.max(0, 1 - y * y)), a = i * 2.39996 + rand() * 0.5;
+    const p = V(c.x + Math.cos(a) * rr * reach, c.y + y * reach * k.sy, c.z + Math.sin(a) * rr * reach);
+    clump(B, rand, p, rc * (0.85 + rand() * 0.3), detail, k, csq, o.tufts ?? 0);
+  }
+}
+
+/** Leaf blade along a curve; width(s) and a V-shaped cross-section, normals facing up. */
+function strip(B, pts, width, colFn, swayFn, vfold = 0.25, kind = BLADE.plain) {
   for (let i = 0; i < pts.length - 1; i++) {
     const s0 = i / (pts.length - 1), s1 = (i + 1) / (pts.length - 1);
     const a = pts[i], b = pts[i + 1];
     const dir = b.clone().sub(a).normalize();
-    const side = new THREE.Vector3().crossVectors(dir, V(0, 1, 0));
+    const side = new THREE.Vector3().crossVectors(dir, UP);
     if (side.lengthSq() < 1e-4) side.set(1, 0, 0);
     side.normalize();
     const up = new THREE.Vector3().crossVectors(side, dir).normalize();
@@ -113,10 +188,11 @@ function strip(B, pts, width, colFn, swayFn, vfold = 0.25) {
     const ca = colFn(s0), cb = colFn(s1), cEa = scl(ca, 1.12), cEb = scl(cb, 1.12);
     const sa = swayFn(s0), sb = swayFn(s1);
     const nl = up.clone().addScaledVector(side, -0.35).normalize(), nr = up.clone().addScaledVector(side, 0.35).normalize();
-    B.tri(a, la, b, up, nl, up, ca, cEa, cb, sa, sa, sb, 1);
-    B.tri(la, lb, b, nl, nl, up, cEa, cEb, cb, sa, sb, sb, 1);
-    B.tri(a, b, ra, up, up, nr, ca, cb, cEa, sa, sb, sa, 1);
-    B.tri(ra, b, rb, nr, up, nr, cEa, cb, cEb, sa, sb, sb, 1);
+    const ua = [kind + s0, 0], ub = [kind + s1, 0], uLa = [kind + s0, -1], uLb = [kind + s1, -1], uRa = [kind + s0, 1], uRb = [kind + s1, 1];
+    B.tri(a, la, b, up, nl, up, ca, cEa, cb, sa, sa, sb, 1, ua, uLa, ub);
+    B.tri(la, lb, b, nl, nl, up, cEa, cEb, cb, sa, sb, sb, 1, uLa, uLb, ub);
+    B.tri(a, b, ra, up, up, nr, ca, cb, cEa, sa, sb, sa, 1, ua, ub, uRa);
+    B.tri(ra, b, rb, nr, up, nr, cEa, cb, cEb, sa, sb, sb, 1, uRa, ub, uRb);
   }
 }
 
@@ -132,75 +208,117 @@ function frondPath(o, a, len, rise, droop, n) {
 
 const curve = (n, f) => Array.from({ length: n + 1 }, (_, i) => f(i / n));
 
+/** Buttress fins around a trunk base: thin wedges from the trunk out onto the ground. */
+function buttresses(B, n, rIn, rOut, h, thick, col, rot = 0) {
+  for (let k = 0; k < n; k++) {
+    const a = (k / n) * Math.PI * 2 + rot;
+    const dir = V(Math.cos(a), 0, Math.sin(a)), side = V(-Math.sin(a), 0, Math.cos(a));
+    const inB = dir.clone().multiplyScalar(rIn * 0.8), out = dir.clone().multiplyScalar(rOut).setY(-0.1), top = dir.clone().multiplyScalar(rIn * 0.85).setY(h);
+    const mid = inB.clone().lerp(out, 0.45).setY(h * 0.28);
+    const L = (v) => v.clone().addScaledVector(side, -thick), R = (v) => v.clone().addScaledVector(side, thick);
+    const nl = side.clone().negate(), nr = side, c2 = scl(col, 1.1);
+    // Two faces, each a fan (inB, out, mid, top), then the outer edge.
+    for (const [S, nn, flip] of [[L, nl, false], [R, nr, true]]) {
+      const q = [S(inB), S(out), S(mid), S(top)];
+      const t1 = flip ? [q[0], q[2], q[1]] : [q[0], q[1], q[2]], t2 = flip ? [q[0], q[3], q[2]] : [q[0], q[2], q[3]];
+      B.tri(t1[0], t1[1], t1[2], nn, nn, nn, col, col, c2, 0, 0, 0, 0);
+      B.tri(t2[0], t2[1], t2[2], nn, nn, nn, col, c2, c2, 0, 0, 0, 0);
+    }
+    const edgeN = dir.clone().add(V(0, 0.6, 0)).normalize();
+    B.tri(L(out), R(out), L(mid), edgeN, edgeN, edgeN, col, col, c2, 0, 0, 0, 0);
+    B.tri(R(out), R(mid), L(mid), edgeN, edgeN, edgeN, col, c2, c2, 0, 0, 0, 0);
+    B.tri(L(mid), R(mid), L(top), edgeN, edgeN, edgeN, c2, c2, c2, 0, 0, 0, 0);
+    B.tri(R(mid), R(top), L(top), edgeN, edgeN, edgeN, c2, c2, c2, 0, 0, 0, 0);
+  }
+}
+
 // ---- Species --------------------------------------------------------------------------
 
 function cocotier(lod) {
   const B = new Builder(), rand = mulberry32(11);
-  const H = 8.2, seg = lod ? 7 : 5, n = lod ? 9 : 4;
+  const H = 8.2, seg = lod ? 8 : 5, n = lod ? 14 : 4;
   const trunk = curve(n, (t) => V(1.1 * t * t, H * t, 0.15 * Math.sin(t * 3)));
   const sway = (P) => Math.pow(Math.max(0, P.y) / H, 1.6);
-  tube(B, trunk, 0.24, 0.15, seg, (t, i) => (i % 2 ? [0.56, 0.43, 0.30] : [0.47, 0.35, 0.25]), sway);
+  // Ringed trunk: each ring a little bulge, darker in the grooves, a wider foot.
+  tube(B, trunk, 0.26, 0.15, seg, (t, i) => (i % 2 ? [0.6, 0.47, 0.33] : [0.45, 0.34, 0.25]), sway,
+    (t) => (1 + 0.6 * Math.max(0, 0.12 - t) * 8 * 0.12) * (lod ? (t * n) % 1 < 0.5 ? 1.06 : 0.97 : 1));
   const top = trunk[trunk.length - 1];
-  const fronds = lod ? 10 : 6;
+  const fronds = lod ? 12 : 6;
+  const kind = lod ? BLADE.palm : BLADE.plain;
   for (let k = 0; k < fronds; k++) {
     const a = (k / fronds) * Math.PI * 2 + rand() * 0.4;
-    const pts = frondPath(top, a, 3.9 + rand() * 0.6, 1.3, 3.0 + rand() * 0.8, lod ? 7 : 3);
-    strip(B, pts, (s) => 0.62 * Math.sin(Math.PI * Math.min(1, s * 1.15 + 0.05)) + 0.04,
-      (s) => mix([0.24, 0.52, 0.18], [0.58, 0.74, 0.27], s), (s) => 1 + s * 0.8, 0.3);
+    const young = k % 4 === 0;
+    const pts = frondPath(top, a, (young ? 3.0 : 4.0) + rand() * 0.6, young ? 2.0 : 1.3, (young ? 1.6 : 3.1) + rand() * 0.8, lod ? 9 : 3);
+    strip(B, pts, (s) => 0.78 * Math.sin(Math.PI * Math.min(1, s * 1.1 + 0.05)) + 0.05,
+      (s) => mix([0.2, 0.47, 0.16], young ? [0.62, 0.78, 0.3] : [0.52, 0.7, 0.24], s), (s) => 1 + s * 0.8, 0.3, kind);
   }
-  if (lod) for (let k = 0; k < 3; k++) {
-    const a = k * 2.1;
-    blob(B, rand, V(top.x + Math.cos(a) * 0.22, top.y - 0.35, top.z + Math.sin(a) * 0.22), 0.17, 1, [0.42, 0.35, 0.16], { sway: () => 1 });
+  if (lod) {
+    // Two dry fronds hanging under the crown, and the coconuts.
+    for (let k = 0; k < 2; k++) {
+      const a = k * 2.6 + 1.0;
+      const pts = curve(5, (s) => V(top.x + Math.cos(a) * (0.3 + 1.1 * s), top.y - 0.2 - 2.4 * s * s, top.z + Math.sin(a) * (0.3 + 1.1 * s)));
+      strip(B, pts, (s) => 0.5 * Math.sin(Math.PI * Math.min(1, s + 0.1)) + 0.04, (s) => mix([0.55, 0.42, 0.25], [0.72, 0.6, 0.38], s), (s) => 0.8 + s * 0.4, 0.2, BLADE.palm);
+    }
+    for (let k = 0; k < 4; k++) {
+      const a = k * 1.6;
+      blob(B, rand, V(top.x + Math.cos(a) * 0.24, top.y - 0.38 - (k % 2) * 0.12, top.z + Math.sin(a) * 0.24), 0.18, 1, k % 3 ? [0.42, 0.35, 0.16] : [0.45, 0.52, 0.2], { sway: () => 1 });
+    }
   }
   return B.build();
 }
 
 function hibiscus() {
   const B = new Builder(), rand = mulberry32(12);
-  for (let k = 0; k < 4; k++) {
-    const a = k * 1.7, r = 0.45;
-    blob(B, rand, V(Math.cos(a) * r, 0.65 + rand() * 0.3, Math.sin(a) * r), 0.62 + rand() * 0.2, 1, [0.20, 0.48, 0.20], { sway: () => 0.6 });
-  }
-  for (let k = 0; k < 9; k++) {
-    const a = rand() * Math.PI * 2, y = 0.5 + rand() * 0.8, r = 0.75 + rand() * 0.2;
-    blob(B, rand, V(Math.cos(a) * r, y, Math.sin(a) * r), 0.12, 0, k % 3 ? [0.95, 0.25, 0.30] : [1.0, 0.55, 0.65], { top: [1, 0.45, 0.5], sway: () => 0.7 });
+  crown(B, rand, V(0, 0.85, 0), 0.95, { col: [0.2, 0.48, 0.2], top: [0.36, 0.64, 0.27], sy: 0.8, n: 6, rc: 0.46, tufts: 5, sway: 0.6, lowY: -0.5 });
+  for (let k = 0; k < 10; k++) {
+    const a = rand() * Math.PI * 2, y = 0.55 + rand() * 0.75, r = 0.85 + rand() * 0.2;
+    const c = V(Math.cos(a) * r, y, Math.sin(a) * r);
+    const pink = k % 3 === 0;
+    // Five petals around a yellow heart.
+    for (let p = 0; p < 5; p++) {
+      const pa = (p / 5) * Math.PI * 2, d = V(Math.cos(a), 0.4, Math.sin(a)).normalize();
+      const u = new THREE.Vector3().crossVectors(d, UP).normalize(), w = new THREE.Vector3().crossVectors(d, u).normalize();
+      const dir = u.clone().multiplyScalar(Math.cos(pa)).addScaledVector(w, Math.sin(pa));
+      const tip = c.clone().addScaledVector(dir, 0.16).addScaledVector(d, 0.04), l = c.clone().addScaledVector(dir.clone().applyAxisAngle(d, 0.6), 0.1), rr = c.clone().addScaledVector(dir.clone().applyAxisAngle(d, -0.6), 0.1);
+      const col = pink ? [1, 0.55, 0.66] : [0.95, 0.22, 0.28];
+      B.tri(c, l, tip, d, d, d, scl(col, 0.8), col, col, 0.7, 0.7, 0.7, 1);
+      B.tri(c, tip, rr, d, d, d, scl(col, 0.8), col, col, 0.7, 0.7, 0.7, 1);
+    }
+    blob(B, rand, c.clone().add(V(0, 0.02, 0)), 0.035, 0, [1, 0.85, 0.3], { sway: () => 0.7 });
   }
   return B.build();
 }
 
 function acacia(lod) {
   const B = new Builder(), rand = mulberry32(13);
-  const wood = (t) => mix([0.30, 0.23, 0.19], [0.40, 0.31, 0.24], t);
+  const wood = (t) => mix([0.3, 0.23, 0.19], [0.42, 0.32, 0.25], t);
   const sway = (P) => Math.max(0, P.y / 5) ** 2 * 0.6;
-  tube(B, curve(lod ? 4 : 2, (t) => V(0.25 * Math.sin(t * 2), 2.6 * t, 0)), 0.2, 0.14, lod ? 6 : 4, wood, sway);
-  const branches = lod ? 3 : 2;
+  tube(B, curve(lod ? 4 : 2, (t) => V(0.25 * Math.sin(t * 2), 2.6 * t, 0)), 0.22, 0.14, lod ? 7 : 4, wood, sway, (t) => 1 + Math.max(0, 0.15 - t) * 3);
+  const branches = lod ? 4 : 2;
   for (let k = 0; k < branches; k++) {
     const a = (k / branches) * Math.PI * 2 + 0.4;
-    tube(B, curve(lod ? 3 : 1, (t) => V(Math.cos(a) * 1.7 * t, 2.6 + 1.6 * t, Math.sin(a) * 1.7 * t)), 0.12, 0.07, lod ? 5 : 3, wood, sway);
+    tube(B, curve(lod ? 3 : 1, (t) => V(Math.cos(a) * 2.0 * t, 2.6 + 1.7 * t - 0.3 * t * t, Math.sin(a) * 2.0 * t)), 0.12, 0.06, lod ? 5 : 3, wood, sway);
   }
-  const col = [0.44, 0.55, 0.22];
-  if (lod) {
-    blob(B, rand, V(0, 4.75, 0), 2.4, 1, col, { sy: 0.32, sx: 1.25, sz: 1.25, sway: () => 0.7 });
-    for (let k = 0; k < 4; k++) {
-      const a = k * 1.57 + 0.3;
-      blob(B, rand, V(Math.cos(a) * 2.0, 4.45 + rand() * 0.4, Math.sin(a) * 2.0), 1.5, 1, col, { sy: 0.38, sway: () => 0.8 });
-    }
-  } else blob(B, rand, V(0, 4.6, 0), 3.4, 0, col, { sy: 0.3 });
+  const col = [0.42, 0.54, 0.21];
+  if (lod) crown(B, rand, V(0, 4.7, 0), 3.3, { col, top: [0.6, 0.68, 0.3], sy: 0.3, n: 10, rc: 1.35, csq: 0.55, lowY: 0.05, tufts: 6, sway: 0.7 });
+  else crown(B, rand, V(0, 4.6, 0), 3.3, { col, top: [0.6, 0.68, 0.3], sy: 0.3, n: 4, rc: 1.4, csq: 0.55, lowY: 0.1, detail: 0, coreDetail: 1, sway: 0.7 });
   return B.build();
 }
 
 function baobab(lod) {
   const B = new Builder(), rand = mulberry32(14);
-  const prof = [[0, 0], [1.25, 0], [1.4, 0.8], [1.55, 2.6], [1.25, 4.6], [0.92, 6.2], [0.8, 7.3], [0, 7.4]].map(([r, y]) => new THREE.Vector2(r, y));
-  const g = new THREE.LatheGeometry(prof, lod ? 12 : 6);
-  B.geo(g, (P) => mix([0.52, 0.45, 0.42], [0.66, 0.58, 0.53], P.y / 7.4), () => 0, 0);
-  const n = lod ? 7 : 4;
+  const prof = [[0, 0], [1.3, 0], [1.45, 0.8], [1.58, 2.6], [1.28, 4.6], [0.94, 6.2], [0.8, 7.3], [0, 7.4]].map(([r, y]) => new THREE.Vector2(r, y));
+  const g = new THREE.LatheGeometry(prof, lod ? 14 : 6);
+  B.geo(g, (P) => mix([0.5, 0.43, 0.4], [0.68, 0.6, 0.55], P.y / 7.4), () => 0, 0);
+  const n = lod ? 6 : 4;
   for (let k = 0; k < n; k++) {
     const a = (k / n) * Math.PI * 2 + rand() * 0.5;
-    const end = V(Math.cos(a) * 2.4, 9.0 + rand() * 0.8, Math.sin(a) * 2.4);
-    tube(B, [V(Math.cos(a) * 0.4, 7.0, Math.sin(a) * 0.4), V(Math.cos(a) * 1.3, 8.2, Math.sin(a) * 1.3), end], 0.28, 0.12, lod ? 5 : 3,
+    const end = V(Math.cos(a) * 2.5, 9.0 + rand() * 0.8, Math.sin(a) * 2.5);
+    tube(B, [V(Math.cos(a) * 0.4, 7.0, Math.sin(a) * 0.4), V(Math.cos(a) * 1.3, 8.2, Math.sin(a) * 1.3), end], 0.3, 0.12, lod ? 5 : 3,
       () => [0.6, 0.53, 0.48], (P) => (P.y - 7) / 3 * 0.3);
-    blob(B, rand, end.clone().add(V(0, 0.5, 0)), 1.1, lod ? 1 : 0, [0.42, 0.55, 0.23], { sy: 0.6, sway: () => 0.5 });
+    const c = end.clone().add(V(0, 0.55, 0));
+    if (lod) crown(B, rand, c, 1.3, { col: [0.4, 0.54, 0.22], top: [0.56, 0.68, 0.3], sy: 0.6, n: 1, rc: 0.75, tufts: 8, sway: 0.5, core: 0.85 });
+    else crown(B, rand, c, 1.3, { col: [0.4, 0.54, 0.22], sy: 0.6, n: 0, core: 0.95, detail: 0, sway: 0.5 });
   }
   return B.build();
 }
@@ -213,7 +331,7 @@ function herbes() {
     const tip = V(Math.cos(a) * (0.12 + lean), h, Math.sin(a) * (0.12 + lean));
     const side = V(-Math.sin(a), 0, Math.cos(a)).multiplyScalar(0.06);
     const n = V(Math.cos(a), 0.6, Math.sin(a)).normalize();
-    const c0 = [0.62, 0.50, 0.22], c1 = mix([0.93, 0.80, 0.42], [0.85, 0.86, 0.45], rand());
+    const c0 = [0.62, 0.5, 0.22], c1 = mix([0.93, 0.8, 0.42], [0.85, 0.86, 0.45], rand());
     B.tri(base.clone().sub(side), base.clone().add(side), tip, n, n, n, c0, c0, c1, 0, 0, 1, 1);
   }
   return B.build();
@@ -222,30 +340,18 @@ function herbes() {
 function fromager(lod) {
   const B = new Builder(), rand = mulberry32(16);
   const H = 15;
-  const wood = (t) => mix([0.44, 0.40, 0.34], [0.55, 0.50, 0.42], t);
+  const wood = (t) => mix([0.46, 0.42, 0.36], [0.58, 0.53, 0.45], t);
   const sway = (P) => Math.max(0, P.y / 22) ** 2 * 0.5;
-  tube(B, curve(lod ? 5 : 2, (t) => V(0.3 * Math.sin(t * 2.5), H * t, 0)), 0.75, 0.42, lod ? 8 : 5, wood, sway);
-  if (lod) for (let k = 0; k < 5; k++) {
-    const a = (k / 5) * Math.PI * 2;
-    const o = V(Math.cos(a) * 2.2, 0, Math.sin(a) * 2.2), top = V(Math.cos(a) * 0.5, 3.2, Math.sin(a) * 0.5), in0 = V(Math.cos(a) * 0.5, 0, Math.sin(a) * 0.5);
-    const n = V(-Math.sin(a), 0, Math.cos(a));
-    const c = [0.48, 0.43, 0.36];
-    B.tri(in0, o, top, n, n, n, c, c, c, 0, 0, 0, 0);
+  tube(B, curve(lod ? 5 : 1, (t) => V(0.3 * Math.sin(t * 2.5), H * t, 0)), 0.78, 0.42, lod ? 9 : 5, wood, sway);
+  if (lod) buttresses(B, 5, 0.75, 2.6, 3.4, 0.13, [0.5, 0.45, 0.38], 0.3);
+  const limbs = lod ? 5 : 3;
+  for (let k = 0; k < limbs; k++) {
+    const a = (k / limbs) * Math.PI * 2 + 0.3;
+    tube(B, [V(0, H - 3, 0), V(Math.cos(a) * 2.4, H + 0.3, Math.sin(a) * 2.4), V(Math.cos(a) * 4.3, H + 1.6, Math.sin(a) * 4.3)], 0.32, 0.14, lod ? 5 : 3, wood, sway);
   }
-  for (let k = 0; k < (lod ? 4 : 2); k++) {
-    const a = k * 1.6 + 0.3;
-    tube(B, [V(0, H - 3, 0), V(Math.cos(a) * 2.5, H + 0.5, Math.sin(a) * 2.5), V(Math.cos(a) * 4.2, H + 2, Math.sin(a) * 4.2)], 0.3, 0.14, lod ? 5 : 3, wood, sway);
-  }
-  const col = [0.15, 0.42, 0.18];
-  if (lod) {
-    blob(B, rand, V(0, H + 2.5, 0), 4.6, 1, col, { sy: 0.6, top: [0.32, 0.6, 0.25] });
-    for (let k = 0; k < 6; k++) {
-      const a = (k / 6) * Math.PI * 2 + 0.2;
-      blob(B, rand, V(Math.cos(a) * 4.6, H + 0.2 + rand() * 1.5, Math.sin(a) * 4.6), 3.2 + rand() * 0.6, 1, col, { sy: 0.65, top: [0.3, 0.58, 0.24] });
-    }
-  } else {
-    blob(B, rand, V(0, H + 1.8, 0), 6.6, 1, col, { sy: 0.6, top: [0.3, 0.58, 0.24] });
-  }
+  const col = [0.14, 0.4, 0.17];
+  if (lod) crown(B, rand, V(0, H + 2.4, 0), 6.4, { col, top: [0.34, 0.6, 0.25], sy: 0.5, n: 13, rc: 2.3, lowY: -0.15, tufts: 8, sway: 0.8 });
+  else crown(B, rand, V(0, H + 2.2, 0), 6.4, { col, top: [0.32, 0.58, 0.24], sy: 0.5, n: 6, rc: 2.5, lowY: 0, detail: 0, coreDetail: 1 });
   return B.build();
 }
 
@@ -253,15 +359,28 @@ function bananier(lod) {
   const B = new Builder(), rand = mulberry32(17);
   const stems = lod ? 3 : 1;
   for (let k = 0; k < stems; k++) {
-    const a = k * 2.1, o = V(Math.cos(a) * 0.35 * (k ? 1 : 0), 0, Math.sin(a) * 0.35 * (k ? 1 : 0));
+    const a = k * 2.1, o = V(Math.cos(a) * 0.38 * (k ? 1 : 0), 0, Math.sin(a) * 0.38 * (k ? 1 : 0));
     const h = 2.4 - k * 0.4;
-    tube(B, [o, o.clone().add(V(0, h, 0))], 0.15, 0.11, lod ? 6 : 4, (t) => mix([0.38, 0.45, 0.22], [0.45, 0.55, 0.25], t), (P) => P.y / 3 * 0.4);
-    const leaves = lod ? 5 : 3;
+    tube(B, [o, o.clone().add(V(0.05, h * 0.5, 0)), o.clone().add(V(0, h, 0))], 0.17, 0.11, lod ? 7 : 4,
+      (t) => mix([0.36, 0.44, 0.21], [0.47, 0.57, 0.26], t), (P) => P.y / 3 * 0.4);
+    const leaves = lod ? 6 : 3;
+    const top = o.clone().add(V(0, h, 0));
     for (let j = 0; j < leaves; j++) {
       const la = (j / leaves) * Math.PI * 2 + rand() + k;
-      const top = o.clone().add(V(0, h, 0));
-      strip(B, frondPath(top, la, 2.4, 1.3, 2.0, lod ? 5 : 2), (s) => 0.42 * Math.sin(Math.PI * Math.min(1, 0.1 + s)) + 0.05,
-        (s) => mix([0.30, 0.62, 0.20], [0.52, 0.78, 0.30], s), (s) => 0.6 + s, 0.12);
+      const old = lod && j === leaves - 1;
+      const pts = old ? curve(5, (s) => V(top.x + Math.cos(la) * (0.2 + 1.4 * s), top.y - 0.1 - 1.1 * s * s, top.z + Math.sin(la) * (0.2 + 1.4 * s)))
+        : frondPath(top, la, 2.4 + rand() * 0.4, 1.4, 1.9, lod ? 7 : 2);
+      strip(B, pts, (s) => 0.5 * Math.sin(Math.PI * Math.min(1, 0.08 + s * 0.95)) + 0.05,
+        old ? (s) => mix([0.55, 0.5, 0.24], [0.7, 0.58, 0.3], s) : (s) => mix([0.28, 0.6, 0.19], [0.5, 0.78, 0.3], s), (s) => 0.6 + s, 0.12, BLADE.banana);
+    }
+    if (lod && k === 0) {
+      // A bunch of green bananas and the purple flower below it.
+      const bt = top.clone().add(V(0.35, -0.5, 0.1));
+      for (let r = 0; r < 3; r++) for (let q = 0; q < 5; q++) {
+        const qa = (q / 5) * Math.PI * 2 + r * 0.6;
+        blob(B, rand, bt.clone().add(V(Math.cos(qa) * 0.13, -r * 0.16, Math.sin(qa) * 0.13)), 0.07, 0, [0.5, 0.62, 0.22], { sy: 1.9, sway: () => 0.5 });
+      }
+      blob(B, rand, bt.clone().add(V(0.02, -0.65, 0)), 0.1, 1, [0.55, 0.18, 0.32], { sy: 1.6, sway: () => 0.6 });
     }
   }
   return B.build();
@@ -270,13 +389,20 @@ function bananier(lod) {
 function fougere(lod) {
   const B = new Builder(), rand = mulberry32(18);
   const H = 2.9;
-  tube(B, curve(lod ? 3 : 1, (t) => V(0.15 * t, H * t, 0)), 0.16, 0.13, lod ? 6 : 4, () => [0.30, 0.22, 0.16], (P) => P.y / H * 0.3);
+  tube(B, curve(lod ? 4 : 1, (t) => V(0.15 * t, H * t, 0)), 0.18, 0.13, lod ? 7 : 4, (t) => mix([0.24, 0.17, 0.12], [0.34, 0.25, 0.17], t), (P) => P.y / H * 0.3,
+    (t) => 1 + 0.25 * Math.max(0, 0.2 - t) * 5);
   const top = V(0.15, H, 0);
-  const n = lod ? 11 : 5;
+  const n = lod ? 12 : 5;
   for (let k = 0; k < n; k++) {
     const a = (k / n) * Math.PI * 2 + rand() * 0.3;
-    strip(B, frondPath(top, a, 2.3, 1.0, 1.9, lod ? 6 : 2), (s) => 0.34 * Math.sin(Math.PI * Math.min(1, s * 1.05 + 0.06)),
-      (s) => mix([0.20, 0.46, 0.17], [0.42, 0.66, 0.25], s), (s) => 0.6 + s, 0.05);
+    strip(B, frondPath(top, a, 2.4, 1.0, 1.9, lod ? 8 : 2), (s) => 0.44 * Math.sin(Math.PI * Math.min(1, s * 1.05 + 0.06)),
+      (s) => mix([0.18, 0.44, 0.16], [0.44, 0.68, 0.26], s), (s) => 0.6 + s, 0.05, lod ? BLADE.fern : BLADE.plain);
+  }
+  if (lod) for (let k = 0; k < 3; k++) {
+    // Young fronds still curled up like violin heads.
+    const a = k * 2.1 + 0.5, b = top.clone().add(V(Math.cos(a) * 0.15, 0.1, Math.sin(a) * 0.15));
+    tube(B, curve(6, (s) => b.clone().add(V(Math.cos(a) * 0.35 * Math.sin(s * 3), 0.55 * s + 0.12 * Math.cos(s * 6), Math.sin(a) * 0.35 * Math.sin(s * 3)))), 0.04, 0.03, 4,
+      () => [0.42, 0.55, 0.22], () => 0.5);
   }
   return B.build();
 }
@@ -286,7 +412,7 @@ function heliconia() {
   for (let k = 0; k < 6; k++) {
     const a = (k / 6) * Math.PI * 2 + rand() * 0.4;
     const pts = curve(4, (s) => V(Math.cos(a) * 0.5 * s, 1.6 * s, Math.sin(a) * 0.5 * s));
-    strip(B, pts, (s) => 0.24 * Math.sin(Math.PI * Math.min(1, 0.15 + s * 0.9)), (s) => mix([0.18, 0.45, 0.18], [0.36, 0.62, 0.24], s), (s) => s, 0.1);
+    strip(B, pts, (s) => 0.24 * Math.sin(Math.PI * Math.min(1, 0.15 + s * 0.9)), (s) => mix([0.18, 0.45, 0.18], [0.36, 0.62, 0.24], s), (s) => s, 0.1, BLADE.plain);
   }
   for (let f = 0; f < 2; f++) {
     const fx = f ? 0.25 : -0.2, fz = f ? -0.15 : 0.2;
@@ -301,43 +427,50 @@ function heliconia() {
 
 function pin(lod) {
   const B = new Builder(), rand = mulberry32(20);
-  tube(B, [V(0, 0, 0), V(0, 10.5, 0)], 0.26, 0.08, lod ? 6 : 4, () => [0.36, 0.25, 0.18], (P) => (P.y / 11) ** 2 * 0.4);
-  const tiers = lod ? [[2.6, 3.4, 2.4], [2.1, 3.0, 4.6], [1.6, 2.6, 6.6], [1.0, 2.2, 8.4]] : [[2.5, 5.0, 2.6], [1.5, 4.0, 6.2]];
+  tube(B, [V(0, 0, 0), V(0, 5, 0), V(0, 10.5, 0)], 0.28, 0.08, lod ? 7 : 4, (t) => mix([0.34, 0.23, 0.17], [0.42, 0.3, 0.21], t), (P) => (P.y / 11) ** 2 * 0.4);
+  const tiers = lod ? [[2.7, 2.6, 2.0], [2.35, 2.5, 3.6], [1.95, 2.3, 5.1], [1.5, 2.1, 6.6], [1.05, 1.9, 8.0], [0.6, 1.7, 9.3]] : [[2.5, 5.0, 2.6], [1.5, 4.0, 6.2]];
+  const segs = lod ? 12 : 6;
   for (const [r, h, y] of tiers) {
-    const g = new THREE.ConeGeometry(r, h, lod ? 9 : 6, 1, true);
+    const g = new THREE.ConeGeometry(r, h, segs, lod ? 2 : 1, true);
     const pos = g.attributes.position;
-    for (let i = 0; i < pos.count; i++) if (pos.getY(i) < 0) pos.setY(i, pos.getY(i) - rand() * 0.35);
+    // Jagged, drooping rim: every other rim vertex reaches further and lower, like a bough.
+    for (let i = 0; i < pos.count; i++) {
+      if (pos.getY(i) > -h / 2 + 1e-3) continue;
+      const k = Math.round(Math.atan2(pos.getZ(i), pos.getX(i)) / (Math.PI * 2 / segs));
+      const out = k % 2 ? 1.18 : 0.9;
+      pos.setXYZ(i, pos.getX(i) * out, pos.getY(i) - (k % 2 ? 0.35 : 0) - rand() * 0.15, pos.getZ(i) * out);
+    }
     g.translate(0, y + h / 2, 0);
     g.computeVertexNormals();
-    B.geo(g, (P) => mix([0.10, 0.28, 0.21], [0.24, 0.46, 0.31], Math.min(1, (P.y - y) / h + 0.15)), (P) => (P.y / 11) ** 1.5 * 0.7, 1,
-      (P, N) => N.lerp(V(0, 1, 0), 0.25).normalize());
+    B.geo(g, (P) => mix([0.09, 0.27, 0.2], [0.26, 0.48, 0.32], clamp01((P.y - y) / h + 0.1)), (P) => (P.y / 11) ** 1.5 * 0.7, 1,
+      (P, N) => N.lerp(UP, 0.25).normalize());
   }
   return B.build();
 }
 
 function feuillu(lod) {
   const B = new Builder(), rand = mulberry32(21);
-  const wood = () => [0.38, 0.29, 0.22];
+  const wood = (t) => mix([0.34, 0.26, 0.2], [0.44, 0.34, 0.26], t);
   const sway = (P) => Math.max(0, P.y / 9) ** 2 * 0.6;
-  tube(B, curve(lod ? 3 : 1, (t) => V(0.2 * Math.sin(t * 2), 4.6 * t, 0)), 0.3, 0.2, lod ? 6 : 4, wood, sway);
-  const col = [0.26, 0.50, 0.21];
+  tube(B, curve(lod ? 4 : 1, (t) => V(0.2 * Math.sin(t * 2), 4.8 * t, 0)), 0.32, 0.19, lod ? 7 : 4, wood, sway, (t) => 1 + Math.max(0, 0.12 - t) * 4);
+  const col = [0.25, 0.49, 0.2], top = [0.46, 0.68, 0.28];
   if (lod) {
-    for (let k = 0; k < 2; k++) {
-      const a = k * 3.0 + 0.5;
-      tube(B, [V(0, 3.6, 0), V(Math.cos(a) * 1.6, 5.6, Math.sin(a) * 1.6)], 0.14, 0.08, 4, wood, sway);
-    }
-    blob(B, rand, V(0, 7.2, 0), 2.6, 1, col, { sy: 0.85, top: [0.42, 0.64, 0.27] });
     for (let k = 0; k < 4; k++) {
-      const a = (k / 4) * Math.PI * 2 + 0.6;
-      blob(B, rand, V(Math.cos(a) * 1.9, 5.9 + rand() * 0.9, Math.sin(a) * 1.9), 1.8 + rand() * 0.4, 1, col, { sy: 0.8, top: [0.42, 0.64, 0.27] });
+      const a = k * 1.7 + 0.5;
+      tube(B, [V(0, 3.4 + k * 0.3, 0), V(Math.cos(a) * 1.0, 4.6 + k * 0.3, Math.sin(a) * 1.0), V(Math.cos(a) * 1.9, 5.7 + k * 0.2, Math.sin(a) * 1.9)], 0.13, 0.06, 4, wood, sway);
     }
-  } else blob(B, rand, V(0, 6.4, 0), 3.7, 1, col, { sy: 0.8, top: [0.42, 0.64, 0.27] });
+    for (let k = 0; k < 4; k++) {
+      const a = k * 1.57 + 0.2;
+      tube(B, [V(Math.cos(a) * 0.2, 0.3, Math.sin(a) * 0.2), V(Math.cos(a) * 0.7, -0.05, Math.sin(a) * 0.7)], 0.17, 0.05, 4, wood, () => 0);
+    }
+    crown(B, rand, V(0, 7.0, 0), 3.0, { col, top, sy: 0.82, n: 9, rc: 1.35, tufts: 7, sway: 0.8 });
+  } else crown(B, rand, V(0, 6.8, 0), 3.0, { col, top, sy: 0.82, n: 5, rc: 1.5, detail: 0, coreDetail: 0, core: 0.8 });
   return B.build();
 }
 
 function arbremort(lod) {
   const B = new Builder(), rand = mulberry32(22);
-  const wood = (t) => mix([0.33, 0.30, 0.29], [0.52, 0.49, 0.46], t);
+  const wood = (t) => mix([0.33, 0.3, 0.29], [0.52, 0.49, 0.46], t);
   tube(B, curve(lod ? 4 : 2, (t) => V(0.5 * Math.sin(t * 2.2), 4.2 * t, 0.3 * Math.sin(t * 3))), 0.22, 0.09, lod ? 5 : 4, wood, () => 0);
   if (lod) for (let k = 0; k < 4; k++) {
     const a = k * 1.7 + rand();
@@ -348,7 +481,7 @@ function arbremort(lod) {
 }
 
 function rocher(lod) {
-  const B = new Builder(), rand = mulberry32(23);
+  const B = new Builder();
   const g = new THREE.IcosahedronGeometry(1, lod ? 1 : 0);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
@@ -357,8 +490,7 @@ function rocher(lod) {
     pos.setXYZ(i, x * k * 1.3, Math.max(-0.3, y * k * 0.7) + 0.25, z * k);
   }
   g.computeVertexNormals();
-  void rand;
-  B.geo(g, (P) => mix([0.44, 0.42, 0.39], [0.66, 0.63, 0.58], Math.min(1, P.y * 0.8 + 0.3)), () => 0, 0);
+  B.geo(g, (P) => mix([0.44, 0.42, 0.39], [0.66, 0.63, 0.58], Math.min(1, P.y * 0.8 + 0.3)), () => 0, 0, null, [BLADE.stone, 0]);
   return B.build();
 }
 

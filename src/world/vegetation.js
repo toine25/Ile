@@ -83,18 +83,21 @@ export function plantBase(height, it) {
 // ---- Rendering ---------------------------------------------------------------------------
 import * as THREE from 'three';
 import { U, COMMON_GLSL } from './shading.js';
-import { buildPlantGeometries, SWAY } from './plants.js';
+import { buildPlantGeometries, SWAY, BLADE_TYPES } from './plants.js';
 import { sampleHeight } from './terrain.js';
 
 const VEG_VS = /* glsl */ `
 ${COMMON_GLSL}
 attribute float aSway;
 attribute float aLeaf;
+attribute vec2 aUV;
 uniform float uSwayAmp;
 varying vec3 vColor;
 varying vec3 vN;
 varying vec3 vWorld;
 varying float vLeaf;
+varying vec3 vLocal;
+varying vec2 vUV;
 void main() {
   mat4 m = modelMatrix * instanceMatrix;
   vec3 origin = (m * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
@@ -114,30 +117,111 @@ void main() {
   #endif
   vWorld = wp.xyz;
   vLeaf = aLeaf;
+  // Local position, offset per plant so neighbours of one species don't share the same pattern.
+  vLocal = position + vec3(origin.x, 0.0, origin.z) * 0.137;
+  vUV = aUV;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }`;
 
+// Painted surfaces, all procedural: leaf clusters on the canopies, streaked bark with moss on top,
+// mottled stone, and leaf blades cut into leaflets (palm, fern) or torn (banana). Detail fades out
+// with distance so far trees stay calm and nothing shimmers.
 const VEG_FS = /* glsl */ `
 ${COMMON_GLSL}
 varying vec3 vColor;
 varying vec3 vN;
 varying vec3 vWorld;
 varying float vLeaf;
+varying vec3 vLocal;
+varying vec2 vUV;
+float hash13(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.zyx + 31.32);
+  return fract((p.x + p.y) * p.z);
+}
+float vnoise3(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), u.x), mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), u.x), u.y),
+             mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), u.x), mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), u.x), u.y), u.z);
+}
+// toonLight with the light band shifted, so leaf clusters catch the sun in patches.
+vec3 vegLight(vec3 albedo, vec3 n, float occl, float shift) {
+  float ndl = dot(n, uLightDir) + shift;
+  float d = smoothstep(-0.08, 0.22, ndl) * 0.62 + smoothstep(0.35, 0.65, ndl) * 0.38;
+  vec3 hemi = mix(uAmbient * 0.5, uAmbient * 0.78 + uSkyTop * 0.1, n.y * 0.5 + 0.5);
+  return albedo * (hemi * occl + uSunColor * d * mix(0.75, 1.0, occl));
+}
 void main() {
   vec3 n = normalize(vN);
-  if (!gl_FrontFacing) n = -n;
+  // Canopy leaves light the same from both sides (seen from below, the sprays at the crown's edge
+  // would otherwise turn dark); blades, bark and stone show their shaded back.
+  if (!gl_FrontFacing && !(vLeaf > 0.5 && vUV.x < 0.0)) n = -n;
+  float dist = length(vWorld - cameraPosition);
+  float near = 1.0 - smoothstep(45.0, 150.0, dist);
+  vec3 albedo = vColor;
+  float shift = 0.0, occl = 1.0;
+  float kindU = vUV.x;
+#ifdef BLADES
+  if (kindU >= 0.0) {
+    float kind = floor(kindU * 0.5 + 0.001) * 2.0, s = kindU - kind, aw = abs(vUV.y);
+    if (kind < 1.0) {
+      // Palm: a bare stalk at the base, then leaflets slanting toward the tip, thinner at their ends.
+      float x = s * 26.0 - aw * 1.1, f = fract(x), fw = fwidth(x);
+      float w = 0.36 * (1.0 - 0.7 * aw);
+      if (fw < 0.45 && aw > 0.07 && (abs(f - 0.5) > w || s < 0.07)) discard;
+      albedo *= 0.92 + 0.16 * smoothstep(w, 0.0, abs(f - 0.5)) * near;
+    } else if (kind < 3.0) {
+      // Banana: fine parallel veins, and a few tears from the edge along the veins.
+      float x = s * 9.0, cell = floor(x), f = fract(x);
+      if (aw > 0.4 && s > 0.15 && hash12(vec2(cell, 7.0)) > 0.5 && abs(f - 0.5) < 0.09 * (aw - 0.3) && fwidth(x) < 0.12) discard;
+      albedo *= 1.0 + 0.07 * near * (smoothstep(0.08, 0.0, abs(fract(s * 70.0 - aw * 0.6) - 0.5)) - 0.4);
+    } else if (kind < 5.0) {
+      // Fern: many small pinnae, shorter toward the tip.
+      float x = s * 34.0 - aw * 0.6, f = fract(x);
+      float w = 0.4 * (1.0 - 0.55 * aw) * (1.0 - 0.4 * s);
+      if (fwidth(x) < 0.45 && aw > 0.06 && abs(f - 0.5) > w) discard;
+      albedo *= 0.94 + 0.12 * smoothstep(w, 0.0, abs(f - 0.5)) * near;
+    }
+    // Every blade: a lighter midrib and a little darker toward the base.
+    albedo = mix(albedo, albedo * vec3(1.18, 1.16, 0.95), smoothstep(0.06, 0.0, aw) * 0.7);
+    albedo *= 0.88 + 0.12 * smoothstep(0.0, 0.3, s);
+    occl = 0.9 + 0.1 * s;
+  } else
+#endif
+  if (kindU < -1.5) {
+    // Stone: mottled grey, faint cracks.
+    float m = vnoise3(vLocal * 2.4) * 0.6 + vnoise3(vLocal * 7.0) * 0.4;
+    albedo *= mix(1.0, mix(0.82, 1.12, m), near);
+    float crack = smoothstep(0.035, 0.0, abs(vnoise3(vLocal * vec3(3.0, 5.0, 3.0)) - 0.5));
+    albedo *= 1.0 - crack * 0.25 * near;
+  } else if (vLeaf > 0.5) {
+    // Foliage: soft clusters of leaves; the bumps catch the light, the hollows stay in shade.
+    float c = vnoise3(vLocal * 2.0) * 0.72 + vnoise3(vLocal * 5.3 + 7.3) * 0.28;
+    float k = smoothstep(0.25, 0.75, c);
+    albedo *= mix(1.0, mix(0.85, 1.1, k), near);
+    shift = (k - 0.5) * 0.5 * near;
+    occl = mix(1.0, 0.88 + 0.12 * k, near);
+  } else {
+    // Bark: vertical streaks and knots, moss on surfaces that face the sky.
+    float st = vnoise3(vLocal * vec3(9.0, 0.9, 9.0)) * 0.7 + vnoise3(vLocal * 4.0) * 0.3;
+    albedo *= mix(1.0, mix(0.74, 1.12, st), near);
+    float moss = smoothstep(0.35, 0.8, n.y) * smoothstep(0.45, 0.7, vnoise3(vLocal * 3.1 + 2.0));
+    albedo = mix(albedo, vec3(0.3, 0.42, 0.16), moss * 0.55 * near);
+  }
   vec3 V = normalize(cameraPosition - vWorld);
-  vec3 col = toonLight(vColor, n, 1.0);
+  vec3 col = vegLight(albedo, n, occl, shift);
   float back = pow(max(dot(-V, uLightDir), 0.0), 3.0);
-  col += vColor * uSunColor * back * vLeaf * 0.55;
+  col += albedo * uSunColor * back * vLeaf * 0.55;
   float rim = pow(1.0 - max(dot(n, V), 0.0), 3.0);
   col += uSunColor * rim * 0.12 * vLeaf;
-  gl_FragColor = vec4(applyFog(col, length(vWorld - cameraPosition)), 1.0);
+  gl_FragColor = vec4(applyFog(col, dist), 1.0);
 }`;
 
-function vegMaterial(swayAmp) {
+function vegMaterial(swayAmp, blades) {
   return new THREE.ShaderMaterial({
     uniforms: { ...U, uSwayAmp: { value: swayAmp } },
+    defines: blades ? { BLADES: '' } : {},
     vertexShader: VEG_VS,
     fragmentShader: VEG_FS,
     vertexColors: true,
@@ -169,7 +253,7 @@ export function createVegetation(items, hf, quality) {
       T.col.set(c, i * 3);
       T.xz[i * 2] = it.x; T.xz[i * 2 + 1] = it.z;
     });
-    const mat = vegMaterial(SWAY[type]);
+    const mat = vegMaterial(SWAY[type], BLADE_TYPES.has(type));
     const mk = (geo) => {
       if (!geo || !n) return null;
       const mesh = new THREE.InstancedMesh(geo, mat, n);
