@@ -45,3 +45,21 @@ export function createBookButton(root, onTap) {
   root.appendChild(b);
   return { setUnread(on) { b.classList.toggle('unread', !!on); } };
 }
+
+/** The sound switch (under the carnet): a speaker, crossed out when the island is silent. */
+export function createSoundButton(root, on, onToggle) {
+  const b = document.createElement('div');
+  b.className = 'btn fade';
+  b.id = 'bSound';
+  const draw = () => {
+    b.setAttribute('aria-label', on ? 'Couper le son' : 'Remettre le son');
+    b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/>' +
+      (on ? '<path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>' : '<path d="M16 9.5l5 5M21 9.5l-5 5"/>') + '</svg>';
+  };
+  draw();
+  const tap = (e) => { e.preventDefault(); e.stopPropagation(); on = !on; draw(); onToggle(on); };
+  b.addEventListener('touchstart', tap, { passive: false });
+  b.addEventListener('mousedown', tap);
+  root.appendChild(b);
+  return { set(v) { on = v; draw(); } };
+}

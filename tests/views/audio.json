@@ -1,0 +1,14 @@
+[
+ {
+  "name": "son-jeu",
+  "check": "(async()=>{const a=window.__ile.audio;a.unlock();await new Promise(r=>setTimeout(r,7000));return {ok:a.state==='running'&&a.voices>0,state:a.state,voices:a.voices}})()"
+ },
+ {
+  "dump": "(async () => {\n  const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };\n  const envAt = (t) => {\n    const k = sm(24, 40, t), w = sm(46, 60, t);\n    return { shoreDist: 7 + 140 * k, shoreDir: [0, 1], altitude: 2 + 18 * k, biome: k > 0.5 ? 'jungle' : 'plage', night: 0, tod: 0.3,\n      volcanoDist: 600, craterDist: 600, cascadeDist: 200 - 180 * w, cascadeDir: [1, -1], springsDist: 900,\n      swimming: false, wading: 0, speed: 1.6, fatigue: 0, breath: 0, camYaw: 0 };\n  };\n  const events = [];\n  for (let t = 3; t < 58; t += 0.68) events.push({ t, name: 'step', opts: { surface: t < 32 ? 'sand' : 'leaves', power: 0.6 } });\n  return window.__ile.audio.renderPreview(70, envAt, { events, discoveries: [{ t: 57 }] });\n})()",
+  "file": "scratch/apercu-jour.wav"
+ },
+ {
+  "dump": "(async () => {\n  const envAt = (t) => ({ shoreDist: 60, shoreDir: [-1, 0.3], altitude: 3, biome: 'jungle', night: 1, tod: 0.92,\n    volcanoDist: 600, craterDist: 600, cascadeDist: 130, cascadeDir: [1, 0], springsDist: 900,\n    swimming: false, wading: 0, speed: 0, fatigue: 0, breath: 0, camYaw: 0 });\n  return window.__ile.audio.renderPreview(50, envAt, { seed: 11 });\n})()",
+  "file": "scratch/apercu-nuit.wav"
+ }
+]

@@ -3,7 +3,7 @@
 // Usage: DEVICE='iPhone 13 landscape' node tests/smoke.mjs [views.json]
 //   views: [{name, pos, look, tod, wait, eval} | {touch:true} | {mapTap:true} | {reload:true} | {check, hold?, ms?}]
 import { createServer } from 'node:http';
-import { readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { createRequire } from 'node:module';
 
@@ -24,7 +24,7 @@ const url = `http://localhost:${server.address().port}/`;
 const views = process.argv[2] ? JSON.parse(readFileSync(process.argv[2], 'utf8')) : [];
 mkdirSync('scratch', { recursive: true });
 
-const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
 const DEVICE = process.env.DEVICE || 'iPhone 13';
 const ctx = await browser.newContext({ ...devices[DEVICE], deviceScaleFactor: 1 });
 const page = await ctx.newPage();
@@ -97,6 +97,14 @@ try {
       await page.reload();
       await page.waitForFunction(() => window.__ile && window.__ile.ready, null, { timeout: 60000 });
       await page.waitForTimeout(1200);
+      continue;
+    }
+    if (v.dump) {
+      // {dump: "async js expression → {wav (base64), peak, rms}", file}: write the audio, check it.
+      const r = await page.evaluate(v.dump);
+      writeFileSync(v.file, Buffer.from(r.wav, 'base64'));
+      console.log('audio', v.file, 'peak', r.peak.toFixed(3), 'rms', r.rms.toFixed(4));
+      if (!(r.peak < 1 && r.peak > 0.05 && r.rms > 0.005)) { ok = false; console.log('AUDIO CHECK FAILED'); }
       continue;
     }
     if (v.eval) await page.evaluate(v.eval);

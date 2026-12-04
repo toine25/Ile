@@ -308,6 +308,7 @@ export function createAnimator(rig, root) {
 
     // ---- Land locomotion ------------------------------------------------------------------
     const ph = S.phase, br = Math.sin(t * TAU * (0.24 + 0.32 * S.fatigue)), brA = 1 + 1.6 * S.fatigue;
+    S.br = br;
     // Idle: weight shifts from one leg to the other now and then.
     S.shiftT -= dt * idle;
     if (S.shiftT <= 0) { S.shiftT = 4 + rand() * 5; S.shiftTo = rand() < 0.5 ? -1 : 1; }
@@ -618,6 +619,9 @@ export function createAnimator(rig, root) {
     get busy() { return !!act && (act.def.loop ? !act.cancel : act.t < act.def.dur); },
     get action() { return act ? act.name : null; },
     get wet() { return st8.wet; },
+    /** Out of breath after running (0..1), and the breathing cycle (−1 exhale … 1 inhale). */
+    get fatigue() { return st8.fatigue; },
+    get breath() { return st8.br || 0; },
     /** Start a gesture; returns its length in seconds (one cycle for loops). */
     act(name) {
       const def = ACTIONS[name];

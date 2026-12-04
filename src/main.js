@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { QUALITY, SEED } from './config.js';
+import { QUALITY, SEED, VOLCANO, CASCADE, SOURCES, LANDMARK_POS } from './config.js';
 import { buildHeightfield, sampleHeight, findSpawn, biomeAt } from './world/terrain.js';
 import { createTerrainMesh } from './world/terrainMesh.js';
 import { createSky, skyState, applySkyToUniforms } from './world/sky.js';
@@ -19,7 +19,8 @@ import { createFauna } from './fauna/index.js';
 import { createLandmarks, LANDMARKS } from './world/landmarks.js';
 import { createDiscoveries, nearby, createPlantIndex, wondersAt, entry } from './game/discoveries.js';
 import { loadSave, writeSave, packGrid, unpackGrid } from './game/save.js';
-import { createToasts, createBookButton } from './ui/hud.js';
+import { createToasts, createBookButton, createSoundButton } from './ui/hud.js';
+import { createAudio, shoreAround } from './audio/audio.js';
 import { createJournal } from './ui/journal.js';
 
 THREE.ColorManagement.enabled = false;
@@ -83,6 +84,37 @@ async function init() {
   const model = createPlayerModel();
   scene.add(model.group, model.shadow);
   const traces = createTraces(scene, env, (x, z) => { const g = env.height(x, z); return g > 0.05 && biomeAt(x, z, g) === 'plage'; });
+  // Sound: starts with the first touch (iOS rule), follows the explorer, can be switched off.
+  const audio = createAudio({ on: !(saved && saved.settings && saved.settings.sound === false) });
+  for (const ev of ['touchstart', 'touchend', 'pointerdown', 'keydown']) window.addEventListener(ev, () => audio.unlock(), { capture: true, passive: true });
+  const IMPACT_SFX = { chop: 'chop', build: 'hammer', craft: 'hammer', pick: 'pick', reach: 'pick', shake: 'rustle', eat: 'eat', drink: 'drink' };
+  function footSurface(x, z) {
+    const g = sampleHeight(hf, x, z), f = landmarks.floor(x, z);
+    let onFloor = null;
+    if (f > g + 0.05) onFloor = Math.hypot(x - LANDMARK_POS.epave.x, z - LANDMARK_POS.epave.z) < 45 ? 'wood' : 'stone';
+    return audio.surface({ biome: biomeAt(x, z, g), wading: player.wading, onFloor });
+  }
+  const sound = { shore: { dist: 999, dir: null }, biome: 'plage', t: 0, mode: player.mode };
+  function listen(dt) {
+    const px = player.pos[0], py = player.pos[1], pz = player.pos[2];
+    sound.t -= dt;
+    if (sound.t <= 0) {
+      sound.t = 0.5;
+      const s = shoreAround((x, z) => sampleHeight(hf, x, z), px, pz);
+      sound.shore = { dist: Math.min(999, s.dist), dir: s.dir };
+      sound.biome = biomeAt(px, pz, sampleHeight(hf, px, pz));
+    }
+    return {
+      shoreDist: sound.shore.dist, shoreDir: sound.shore.dir, altitude: py, biome: sound.biome,
+      night: U.uNight.value, tod: day.tod,
+      volcanoDist: Math.hypot(px - VOLCANO.x, pz - VOLCANO.z), volcanoDir: [VOLCANO.x - px, VOLCANO.z - pz],
+      craterDist: Math.hypot(px - VOLCANO.x, py - VOLCANO.lavaLevel, pz - VOLCANO.z),
+      cascadeDist: Math.hypot(px - CASCADE.x, pz - CASCADE.z), cascadeDir: [CASCADE.x - px, CASCADE.z - pz],
+      springsDist: Math.hypot(px - SOURCES.x, pz - SOURCES.z),
+      swimming: player.mode === 'swim', wading: player.wading || 0, speed: player.speed,
+      fatigue: model.anim.fatigue, breath: model.anim.breath, camYaw: follow.yaw,
+    };
+  }
   const animCtx = { ground: env.height, water: (x, z) => env.wave(x, z, env.t), t: 0, look: null };
   // The explorer glances at the closest animal in front of them.
   let lookT = 0;
@@ -131,6 +163,7 @@ async function init() {
   let mapOpen = false;
   const setMap = (on) => {
     if (on && journal.isOpen) return;
+    if (mapOpen !== on) audio.sfx('ui');
     mapOpen = on;
     mapFull.classList.toggle('on', on);
     if (on) minimap.drawFull(mapCanvas, player);
@@ -152,15 +185,17 @@ async function init() {
   const plants = createPlantIndex(items);
   const placeMarker = (id) => { const l = LANDMARKS.find((x) => x.id === id); if (l) minimap.markers.push({ x: l.x, z: l.z, label: l.name }); };
   for (const id of disc.list()) placeMarker(id);
-  const book = createBookButton(hud, () => { setMap(false); journal.toggle(); });
+  const book = createBookButton(hud, () => { setMap(false); journal.toggle(); audio.sfx('ui'); });
   const journal = createJournal(hud, { discoveries: disc, minimap, getPlayer: () => player, onUnread: (on) => book.setUnread(on) });
   const toasts = createToasts(hud, (id) => { setMap(false); journal.show(id); });
   const settings = (saved && saved.settings) || {};
+  createSoundButton(hud, audio.on, (on) => { audio.setOn(on); settings.sound = on; save(); });
   function save() {
     return writeSave({ found: disc.list(), explored: packGrid(minimap.explored), pos: [player.pos[0], player.pos[2]], tod: day.tod, settings });
   }
   function discover(id) {
     if (!disc.unlock(id)) return;
+    audio.discovery(U.uNight.value);
     const e = entry(id);
     toasts.push(e);
     journal.found(id);
@@ -181,7 +216,7 @@ async function init() {
     const w = wondersAt({ tod: day.tod, night: U.uNight.value, pos: p, biome: biomeAt(p[0], p[2], g), seaAhead: seaAhead(), rainbow: landmarks.rainbow });
     for (const id of w) discover(id);
   }
-  document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') save(); });
+  document.addEventListener('visibilitychange', () => { audio.setHidden(document.hidden); if (document.hidden && state === 'play') save(); });
   window.addEventListener('pagehide', () => { if (state === 'play') save(); });
 
   window.addEventListener('resize', resize);
@@ -254,8 +289,18 @@ async function init() {
     lookT -= dt;
     if (lookT <= 0) { lookT = 0.4; pickLook(); }
     model.animate(player, dt, animCtx);
-    for (const e of model.events) traces.event(e, model, player);
+    for (const e of model.events) {
+      traces.event(e, model, player);
+      if (e.type === 'step') audio.sfx('step', { surface: footSurface(player.pos[0], player.pos[2]), power: 0.55 + 0.5 * e.run });
+      else if (e.type === 'land') audio.sfx('land', { surface: footSurface(e.x, e.z), power: 0.5 + 0.8 * e.impact });
+      else if (e.type === 'stroke') audio.sfx('stroke', { power: e.style === 'crawl' ? 0.32 : 0.22 });
+      else if (e.type === 'impact') audio.sfx(IMPACT_SFX[e.action] || 'rustle');
+    }
     model.events.length = 0;
+    if (sound.mode !== 'air' && player.mode === 'air' && player.vel[1] > 2) audio.sfx('jump');
+    if (sound.mode === 'air' && player.mode === 'swim') audio.sfx('splash', { power: 1.1 });
+    sound.mode = player.mode;
+    audio.update(dt, listen(dt));
     traces.update(dt, player, model);
 
     U.uPlayer.value.set(player.pos[0], player.pos[1], player.pos[2]);
@@ -324,7 +369,7 @@ async function init() {
 
   window.__ile = {
     ready: true,
-    hf, day, player, follow, monitor, minimap, colliders, view, setMap, fauna, landmarks, disc, journal, toasts, save, model, traces, input,
+    hf, day, player, follow, monitor, minimap, colliders, view, setMap, fauna, landmarks, disc, journal, toasts, save, model, traces, input, audio,
     applyQuality,
     setView(v) {
       free.track = v.track ? { id: v.track, off: v.off || [6, 2.5, 6] } : null;
