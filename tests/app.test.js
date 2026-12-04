@@ -38,3 +38,32 @@ describe('home-screen app', () => {
     expect(h).toContain('apple-mobile-web-app-title" content="Île"');
   });
 });
+
+describe('offline app', async () => {
+  const { shouldRegister, updateNote } = await import('../src/app/pwa.js');
+  const { PRECACHE, FONT_CSS, fontFiles } = await import('../src/app/sw.js');
+
+  it('registers the worker only on its own secure page', () => {
+    expect(shouldRegister({ framed: false, secure: true, hasSW: true })).toBe(true);
+    expect(shouldRegister({ framed: true, secure: true, hasSW: true })).toBe(false);
+    expect(shouldRegister({ framed: false, secure: false, hasSW: true })).toBe(false);
+    expect(shouldRegister({ framed: false, secure: true, hasSW: false })).toBe(false);
+  });
+
+  it('announces an update only when a known version changed', () => {
+    expect(updateNote(null, 'a')).toBe(false);
+    expect(updateNote('a', 'a')).toBe(false);
+    expect(updateNote('a', 'b')).toBe(true);
+  });
+
+  it('precache list holds page, code, manifest, icons', () => {
+    expect(PRECACHE).toEqual(['./', 'index.html', 'game.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png']);
+  });
+
+  it('keeps the web font linked by the page', () => {
+    const h = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    expect(h).toContain(`href="${FONT_CSS}"`);
+    const css = "@font-face { src: url(https://fonts.gstatic.com/s/fredoka/v1/a.woff2) format('woff2'); }\n@font-face { src: url(https://fonts.gstatic.com/s/fredoka/v1/b.woff2) format('woff2'); }";
+    expect(fontFiles(css)).toEqual(['https://fonts.gstatic.com/s/fredoka/v1/a.woff2', 'https://fonts.gstatic.com/s/fredoka/v1/b.woff2']);
+  });
+});

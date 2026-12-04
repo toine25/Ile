@@ -33,6 +33,7 @@ import { createHunting } from './game/hunting.js';
 import { createResources, CHOP } from './world/resources.js';
 import { createStructures, createGhost } from './world/structures.js';
 import { createFire } from './world/fire.js';
+import { startApp } from './app/pwa.js';
 import { createNeeds, createActionButton, createBagButton, createGains, createVeil, createBuildBar, createBag, createAim, createHotbar } from './ui/camp.js';
 
 THREE.ColorManagement.enabled = false;
@@ -250,6 +251,8 @@ async function init() {
   const gains = createGains(hud);
   const veil = createVeil(app);
   const say = (msg, icon, name) => toasts.push({ msg, icon, name: name || '' });
+  // The home-screen app: offline service, a save kept for good, a word after an update.
+  startApp({ say, version: typeof __BUILD__ === 'string' ? __BUILD__ : 'dev', storage: (() => { try { return window.localStorage; } catch { return null; } })() });
   const markBuilding = (s) => {
     const b = BUILDINGS[s.type];
     if (!s.done || !(b.shelter || b.water || s.type === 'feu')) return;

@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
 
-const types = { '.html': 'text/html', '.js': 'text/javascript' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
 const server = createServer((req, res) => {
   const u = req.url.split('?')[0];
   const p = join('dist', u === '/' ? 'index.html' : u);
@@ -33,6 +33,8 @@ if (process.env.NOSTORAGE) await page.addInitScript(() => Object.defineProperty(
 const errors = [];
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', (e) => errors.push(String(e)));
+const failed = []; // requests that failed, named when something goes wrong
+page.on('requestfailed', (r) => failed.push(r.url().slice(0, 120)));
 
 let ok = true;
 try {
@@ -122,7 +124,26 @@ try {
     await page.screenshot({ path: `scratch/shot-${v.name}.png` });
     console.log('shot', v.name);
   }
-  if (errors.length) { ok = false; console.log('ERRORS:\n' + errors.join('\n')); }
+  // OFFLINE=1: once the offline service holds the game, it must start again without any network.
+  if (process.env.OFFLINE) {
+    const sw = await page.evaluate(async () => {
+      if (!('serviceWorker' in navigator)) return 'unsupported';
+      await navigator.serviceWorker.ready;
+      return navigator.serviceWorker.controller ? 'controlled' : 'ready';
+    });
+    if (sw === 'ready') { await page.reload(); await page.waitForFunction(() => window.__ile && window.__ile.ready, null, { timeout: 60000 }); }
+    await ctx.setOffline(true);
+    errors.length = 0;
+    await page.reload();
+    await page.waitForFunction(() => window.__ile && window.__ile.ready, null, { timeout: 60000 });
+    await page.waitForTimeout(1000);
+    // Only the web font may be missing offline.
+    for (let i = errors.length - 1; i >= 0; i--) if (/ERR_INTERNET_DISCONNECTED|fonts\.g/.test(errors[i])) errors.splice(i, 1);
+    const st = await page.evaluate(async () => { await document.fonts.ready; return { controlled: !!navigator.serviceWorker.controller, ready: !!window.__ile.ready, font: [...document.fonts].filter((f) => /Fredoka/.test(f.family) && f.status === 'loaded').length }; });
+    console.log('offline: service', sw, '→ restarted offline', JSON.stringify(st));
+    if (!st.controlled || !st.ready) { ok = false; console.log('OFFLINE CHECK FAILED'); }
+  }
+  if (errors.length) { ok = false; console.log('ERRORS:\n' + errors.join('\n') + (failed.length ? '\nFAILED REQUESTS:\n' + failed.join('\n') : '')); }
 } catch (e) {
   ok = false;
   console.log('FAILED', e.message, errors.join('\n'));
