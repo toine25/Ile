@@ -1,8 +1,10 @@
 // Ground animals: crabs that scuttle sideways away from you, gazelle herds that graze
 // and bound away if you run at them (walk calmly and they let you come close).
+// Both can be hunted: a hit animal falls (a carcass to butcher or pick up), the herd bolts, and
+// after a while a new one comes back out of sight.
 import * as THREE from 'three';
 import { PLAYER_RADIUS } from '../player/movement.js';
-import { Parts, G, merge, pose, joint, findSpots, around, angDiff, clamp, lerp, TAU } from './common.js';
+import { Parts, G, merge, pose, joint, findSpots, around, angDiff, clamp, lerp, smooth, TAU } from './common.js';
 
 const INK = 0x262a30;
 
@@ -58,7 +60,7 @@ export function createGround(group, mats, ctx) {
     ...findSpots(env, rand, 6, (x, z, h, b) => isBeach(x, z, h, b) && dS(x, z) > 8 && dS(x, z) < 40, 700, 200000),
     ...findSpots(env, rand, 12, (x, z, h, b) => isBeach(x, z, h, b) && dS(x, z) >= 40 && dS(x, z) < 220, 700, 60000),
     ...findSpots(env, rand, 12, (x, z, h, b) => isBeach(x, z, h, b) && dS(x, z) >= 220, 700, 40000),
-  ].map((s) => ({ x: s.x, z: s.z, hx: s.x, hz: s.z, y: s.h, yaw: rand() * TAU, vx: 0, vz: 0, move: 0, wait: rand() * 3, ph: rand() * TAU }));
+  ].map((s) => ({ x: s.x, z: s.z, hx: s.x, hz: s.z, y: s.h, yaw: rand() * TAU, vx: 0, vz: 0, move: 0, wait: rand() * 3, ph: rand() * TAU, state: 'alive', deadT: 0 }));
 
   // Gazelles: herds in the savanna.
   const savanna = (x, z, h, b) => b === 'savane' && h > 2 && around(env, x, z, 12, (g) => g > 1.2);
@@ -69,7 +71,8 @@ export function createGround(group, mats, ctx) {
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * TAU + rand() * 0.6, r = 2.5 + rand() * 6;
       const g = { herd: h, ox: Math.cos(a) * r, oz: Math.sin(a) * r, x: h.cx + Math.cos(a) * r, z: h.cz + Math.sin(a) * r, yaw: rand() * TAU,
-        speed: 0, head: 0, graze: rand() * 6, ph: rand() * TAU, stride: rand() * TAU, s: 0.9 + rand() * 0.2 };
+        speed: 0, head: 0, graze: rand() * 6, ph: rand() * TAU, stride: rand() * TAU, s: 0.9 + rand() * 0.2,
+        vx: 0, vz: 0, state: 'alive', deadT: 0, side: 1 };
       h.members.push(g); gaz.push(g);
     }
   }
@@ -78,9 +81,53 @@ export function createGround(group, mats, ctx) {
   const okCrab = (x, z) => env.height(x, z) > -0.15;
   const okGaz = (x, z) => env.height(x, z) > 0.8;
 
+  // ---- Hunting ----------------------------------------------------------------------------------
+  const DECAY = 300;      // s a carcass stays before it is gone
+  const GAZ_BACK = 240;   // s before a new gazelle joins the herd (out of sight)
+  const CRAB_BACK = 150;
+  /** The whole herd bounds away from (x, z). */
+  function bolt(h, x, z) {
+    h.flee = 4.5 + rand() * 1.5;
+    const l = Math.hypot(h.cx - x, h.cz - z) || 1;
+    h.fx = (h.cx - x) / l; h.fz = (h.cz - z) / l;
+  }
+  /** A gazelle shot down: it falls on its side and stays there; gone, it comes back later. */
+  function drawFallen(g, dt) {
+    g.deadT += dt;
+    if (g.state === 'dead' && g.deadT > DECAY) { g.state = 'gone'; g.deadT = 0; }
+    if (g.state === 'gone') {
+      const h = g.herd;
+      if (g.deadT > GAZ_BACK && !near(h.cx, h.cz, 80) && h.flee <= 0) {
+        g.state = 'alive'; g.x = h.cx + g.ox; g.z = h.cz + g.oz; g.speed = 0; g.head = 0;
+        if (!okGaz(g.x, g.z)) { g.x = h.cx; g.z = h.cz; }
+      }
+      return;
+    }
+    if (!near(g.x, g.z, 300)) return;
+    const k = smooth(g.deadT / 0.55), roll = g.side * (Math.PI / 2) * k, sr = Math.sin(roll) * 0.88 * g.s;
+    const y = env.height(g.x, g.z);
+    pose(M, g.x + sr * Math.cos(g.yaw), y + 0.2 * g.s * k, g.z - sr * Math.sin(g.yaw), g.yaw, 0, roll, g.s);
+    gazP.put('body', M);
+    gazP.put('head', M, joint(L, 0, 0.98, 0.36, lerp(g.head, 0.9, k), 0, 0));
+    for (const [lx, lz, a] of [[0.12, 0.34, 0.25], [-0.12, 0.34, 0.05], [0.12, -0.34, -0.2], [-0.12, -0.34, 0.1]]) gazP.put('leg', M, joint(L, lx, 0.78, lz, a * k, 0, 0));
+  }
+
   function updateCrabs(dt, t) {
     crabP.begin();
     for (const c of crabs) {
+      if (c.state !== 'alive') {
+        c.deadT += dt;
+        if (c.state === 'dead' && c.deadT > DECAY) { c.state = 'gone'; c.deadT = 0; }
+        if (c.state === 'gone') {
+          if (c.deadT > CRAB_BACK && !near(c.hx, c.hz, 30)) { c.state = 'alive'; c.x = c.hx; c.z = c.hz; c.move = 0; c.vx = c.vz = 0; }
+          continue;
+        }
+        // On its back, legs up.
+        const k = smooth(c.deadT / 0.4);
+        pose(M, c.x, Math.max(c.y, -0.1) + 0.09 + 0.1 * Math.sin(k * Math.PI), c.z, c.yaw, 0, Math.PI * k, 1.7);
+        crabP.put('body', M);
+        continue;
+      }
       const dpx = c.x - ctx.px, dpz = c.z - ctx.pz, dp = Math.hypot(dpx, dpz);
       if (dp < 4 && c.move <= 0.3) {
         // Scuttle away; if the sea is that way, try other directions.
@@ -98,6 +145,7 @@ export function createGround(group, mats, ctx) {
           c.yaw = a + Math.PI / 2;
         }
       }
+      if (c.move <= 0) { c.vx *= 0.8; c.vz *= 0.8; }
       if (c.move > 0) {
         c.move -= dt;
         const nx = c.x + c.vx * dt, nz = c.z + c.vz * dt;
@@ -118,22 +166,19 @@ export function createGround(group, mats, ctx) {
       // A run toward the herd (or getting very close) sends the whole herd bounding away.
       if (h.flee <= 0) {
         for (const g of h.members) {
+          if (g.state !== 'alive') continue;
           const d = Math.hypot(g.x - ctx.px, g.z - ctx.pz);
-          if (d < 6 || (d < 25 && ctx.speed > 6)) {
-            h.flee = 4.5 + rand() * 1.5;
-            const l = Math.hypot(h.cx - ctx.px, h.cz - ctx.pz) || 1;
-            h.fx = (h.cx - ctx.px) / l; h.fz = (h.cz - ctx.pz) / l;
-            break;
-          }
+          if (d < 6 || (d < 25 && ctx.speed > 6)) { bolt(h, ctx.px, ctx.pz); break; }
         }
       }
       if (h.flee > 0) {
         h.flee -= dt;
         if (h.flee <= 0) {
-          let sx = 0, sz = 0;
-          for (const g of h.members) { sx += g.x; sz += g.z; }
-          h.cx = sx / h.members.length; h.cz = sz / h.members.length; h.tx = h.cx; h.tz = h.cz;
-          for (const g of h.members) { g.ox = g.x - h.cx; g.oz = g.z - h.cz; }
+          let sx = 0, sz = 0, n = 0;
+          for (const g of h.members) if (g.state === 'alive') { sx += g.x; sz += g.z; n++; }
+          if (n) { h.cx = sx / n; h.cz = sz / n; }
+          h.tx = h.cx; h.tz = h.cz;
+          for (const g of h.members) if (g.state === 'alive') { g.ox = g.x - h.cx; g.oz = g.z - h.cz; }
         }
       } else {
         // The herd drifts slowly while grazing.
@@ -150,6 +195,7 @@ export function createGround(group, mats, ctx) {
     gazP.begin();
     for (const g of gaz) {
       const h = g.herd;
+      if (g.state !== 'alive') { drawFallen(g, dt); continue; }
       let vx = 0, vz = 0, want = 0;
       if (h.flee > 0) {
         // Bound away, swerving around water and steep ground.
@@ -165,6 +211,7 @@ export function createGround(group, mats, ctx) {
         if (d > 0.6) { want = Math.min(1.2, d * 0.6); vx = dx / d; vz = dz / d; }
       }
       g.speed = lerp(g.speed, want, 1 - Math.exp(-(want > g.speed ? 5 : 3) * dt));
+      g.vx = vx * g.speed; g.vz = vz * g.speed;
       if (g.speed > 0.05) {
         const nx = g.x + vx * g.speed * dt, nz = g.z + vz * g.speed * dt;
         if (okGaz(nx, nz)) { g.x = nx; g.z = nz; }
@@ -204,14 +251,56 @@ export function createGround(group, mats, ctx) {
     gazP.end();
   }
 
-  return {
+  const api = {
     update(dt) {
       updateCrabs(dt, ctx.t);
       updateGazelles(dt, ctx.t);
     },
     targets(out) {
-      for (const c of crabs) out.push({ id: 'crabe', x: c.x, y: c.y, z: c.z, r: 6 });
-      for (const g of gaz) out.push({ id: 'gazelle', x: g.x, y: env.height(g.x, g.z), z: g.z, r: 40 });
+      for (const c of crabs) if (c.state === 'alive') out.push({ id: 'crabe', x: c.x, y: c.y, z: c.z, r: 6 });
+      for (const g of gaz) if (g.state === 'alive') out.push({ id: 'gazelle', x: g.x, y: env.height(g.x, g.z), z: g.z, r: 40 });
+    },
+    /** Game within d metres of (x, z): {id, x, y (body), z, vx, vz, o, src}. */
+    prey(out, x, z, d) {
+      for (const c of crabs) if (c.state === 'alive' && Math.abs(c.x - x) < d && Math.abs(c.z - z) < d) out.push(api.track({ id: 'crabe', o: c, src: api }));
+      for (const g of gaz) if (g.state === 'alive' && Math.abs(g.x - x) < d && Math.abs(g.z - z) < d) out.push(api.track({ id: 'gazelle', o: g, src: api }));
+    },
+    /** Refresh where an animal is now (and whether it still stands). */
+    track(e) {
+      const o = e.o;
+      if (e.id === 'crabe') {
+        e.x = o.x; e.z = o.z; e.y = Math.max(o.y, -0.1) + 0.12;
+        e.vx = o.move > 0 ? o.vx : 0; e.vz = o.move > 0 ? o.vz : 0;
+      } else {
+        e.x = o.x; e.z = o.z; e.y = env.height(o.x, o.z) + (o.state === 'alive' ? 0.86 * o.s : 0.25);
+        e.vx = o.state === 'alive' ? o.vx : 0; e.vz = o.state === 'alive' ? o.vz : 0;
+      }
+      e.alive = o.state === 'alive';
+      e.gone = o.state === 'gone';
+      return e;
+    },
+    /** A hit: the animal falls where it stands; a gazelle's herd bolts away from (fx, fz). */
+    kill(o, fx, fz) {
+      if (o.state !== 'alive') return false;
+      o.state = 'dead'; o.deadT = 0;
+      if (o.herd) { o.side = rand() < 0.5 ? -1 : 1; o.speed = 0; bolt(o.herd, fx, fz); }
+      else { o.move = 0; }
+      return true;
+    },
+    /** Carcasses lying around: {id, x, y, z, o, src}. */
+    carcasses(out) {
+      for (const c of crabs) if (c.state === 'dead') out.push({ id: 'crabe', x: c.x, y: c.y, z: c.z, o: c, src: api });
+      for (const g of gaz) if (g.state === 'dead' && g.deadT > 0.4) out.push({ id: 'gazelle', x: g.x, y: env.height(g.x, g.z), z: g.z, o: g, src: api });
+    },
+    /** A carcass butchered or picked up. */
+    remove(o) { if (o.state === 'dead') { o.state = 'gone'; o.deadT = 0; } },
+    /** A noise at (x, z) (an arrow landing, a fall): the herds within r bolt. */
+    scare(x, z, r) {
+      for (const h of herds) {
+        if (h.flee > 0) continue;
+        if (h.members.some((g) => g.state === 'alive' && Math.hypot(g.x - x, g.z - z) < r)) bolt(h, x, z);
+      }
     },
   };
+  return api;
 }

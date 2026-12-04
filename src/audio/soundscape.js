@@ -403,6 +403,18 @@ export function createSoundscape(ctx, destination, { seed = 7 } = {}) {
     place: (t) => { tone(t, sfx, 'triangle', 220, 160, 0.14, 0.2, 0.003); noise(B.brown, t, 0.25, env(t, 0.005, 0.2, 0.15, filter('lowpass', 600, 0.7, sfx))); },
     // A low, soft "hm": hungry, thirsty or tired.
     need: (t) => { tone(t, sfx, 'sine', 330, 300, 0.25, 0.06, 0.03); tone(t + 0.22, sfx, 'sine', 262, 250, 0.35, 0.05, 0.03); },
+    // The hunt: the bowstring, the spear cutting the air, a point biting into wood or earth.
+    twang: (t) => {
+      tone(t, sfx, 'triangle', 196, 150, 0.32, 0.22, 0.001); tone(t, sfx, 'sine', 392, 300, 0.18, 0.06, 0.001);
+      noise(B.white, t + 0.02, 0.35, env(t + 0.02, 0.03, 0.05, 0.2, filter('bandpass', 2400, 0.8, sfx)));
+    },
+    whoosh: (t) => noise(B.pink, t, 0.6, env(t, 0.08, 0.14, 0.35, filter('bandpass', 900, 0.9, sfx))),
+    thunk: (t, o) => { const p = o.power ?? 1; tone(t, sfx, 'triangle', 240, 130, 0.09, 0.3 * p, 0.001); noise(B.brown, t, 0.15, env(t, 0.002, 0.25 * p, 0.08, filter('lowpass', 900, 0.8, sfx))); },
+    slice: (t) => { for (let i = 0; i < 3; i++) noise(B.white, t + i * 0.2, 0.15, env(t + i * 0.2, 0.01, 0.05, 0.1, filter('highpass', 3000, 0.7, sfx))); },
+    sizzle: (t) => {
+      noise(B.white, t, 1.6, env(t, 0.1, 0.06, 1.2, filter('highpass', 4200, 0.5, sfx)));
+      for (let i = 0; i < 8; i++) { const u = t + rand() * 1.3; noise(B.white, u, 0.04, env(u, 0.001, 0.05, 0.012, filter('highpass', 3000, 0.7, sfx))); }
+    },
   };
   // An eruption: the deep rumble swells, a muffled boom as the lava leaps, then the crackle and
   // hiss of the spatter (heard only up close). power: 0 far away … 1 at the rim.

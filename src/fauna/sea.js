@@ -70,7 +70,7 @@ export function createSea(group, mats, ctx) {
     ...findSpots(env, rand, 2, (x, z, h) => lagoon(x, z, h) && dS(x, z) >= 70 && dS(x, z) < 170, 700, 100000),
     ...findSpots(env, rand, 4, (x, z, h) => lagoon(x, z, h) && dS(x, z) >= 170, 700, 60000),
   ].map((s, i) => ({
-    x: s.x, z: s.z, tx: s.x, tz: s.z, vx: 0, vz: 1, dart: 0, col: COLORS[i % COLORS.length], ph: rand() * TAU,
+    x: s.x, z: s.z, tx: s.x, tz: s.z, vx: 0, vz: 1, dart: 0, col: COLORS[i % COLORS.length], ph: rand() * TAU, caught: 0, regrow: 0,
     fish: Array.from({ length: 11 }, () => ({ r: 0.4 + rand() * 2.0, a: rand() * TAU, dy: (rand() - 0.5) * 0.4, ph: rand() * TAU })),
   }));
   function newFishTarget(s, away) {
@@ -129,6 +129,8 @@ export function createSea(group, mats, ctx) {
   function updateFish(dt, t) {
     fishP.begin();
     for (const s of schools) {
+      // Fish caught with the spear: the school fills up again little by little.
+      if (s.caught > 0 && (s.regrow += dt) > 60) { s.caught--; s.regrow = 0; }
       const dp = Math.hypot(s.x - ctx.px, s.z - ctx.pz);
       if (dp < 4 && s.dart <= 0) { s.dart = 1.6; newFishTarget(s, Math.atan2(s.x - ctx.px, s.z - ctx.pz)); }
       s.dart -= dt;
@@ -142,7 +144,8 @@ export function createSea(group, mats, ctx) {
       }
       if (!near(s.x, s.z, 150)) continue;
       const swirl = t * 0.35 + s.ph, head = Math.atan2(s.vx, s.vz);
-      for (const f of s.fish) {
+      for (let i = s.caught; i < s.fish.length; i++) {
+        const f = s.fish[i];
         const a = f.a + swirl;
         const x = s.x + Math.cos(a) * f.r, z = s.z + Math.sin(a) * f.r;
         const g = env.height(x, z);
@@ -278,7 +281,7 @@ export function createSea(group, mats, ctx) {
     whaleP.end();
   }
 
-  return {
+  const api = {
     /** Test helper: bring the next dolphin jumps or whale surfacing forward to now. */
     force(id) { if (id === 'dauphin') { pod.ev = null; pod.next = ctx.t; } else if (id === 'baleine') { whale.ev = null; whale.next = ctx.t; } },
     update(dt) {
@@ -294,5 +297,29 @@ export function createSea(group, mats, ctx) {
       for (const d of dolphins) if (d.active) out.push({ id: 'dauphin', x: d.x, y: d.y, z: d.z, r: 350 });
       if (whale.active) out.push({ id: 'baleine', x: whale.x, y: whale.y, z: whale.z, r: 900 });
     },
+    /** Fish schools (spear fishing) within d metres of (x, z), while they still have fish to give. */
+    prey(out, x, z, d) {
+      for (const s of schools) if (s.fish.length - s.caught > 3 && Math.abs(s.x - x) < d && Math.abs(s.z - z) < d) out.push(api.track({ id: 'poissons', o: s, src: api }));
+    },
+    track(e) {
+      const s = e.o, sp = s.dart > 0 ? 4 : 1;
+      e.x = s.x; e.z = s.z; e.y = Math.min(-0.45, env.height(s.x, s.z) * 0.45);
+      e.vx = s.vx * sp; e.vz = s.vz * sp;
+      e.alive = s.fish.length - s.caught > 3;
+      return e;
+    },
+    /** A fish speared: one less in the school, the rest dart away. */
+    kill(s, fx, fz) {
+      if (s.fish.length - s.caught <= 3) return false;
+      s.caught++; s.regrow = 0;
+      s.dart = 1.6; newFishTarget(s, Math.atan2(s.x - fx, s.z - fz));
+      return true;
+    },
+    carcasses() {},
+    remove() {},
+    scare(x, z, r) {
+      for (const s of schools) if (s.dart <= 0 && Math.hypot(s.x - x, s.z - z) < r) { s.dart = 1.6; newFishTarget(s, Math.atan2(s.x - x, s.z - z)); }
+    },
   };
+  return api;
 }

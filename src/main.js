@@ -28,10 +28,11 @@ import { createInventory } from './game/inventory.js';
 import { createSurvival } from './game/survival.js';
 import { BUILDINGS } from './game/build.js';
 import { createPlay, distToBuilding } from './game/play.js';
+import { createHunting } from './game/hunting.js';
 import { createResources, CHOP } from './world/resources.js';
 import { createStructures, createGhost } from './world/structures.js';
 import { createFire } from './world/fire.js';
-import { createNeeds, createActionButton, createBagButton, createGains, createVeil, createBuildBar, createBag } from './ui/camp.js';
+import { createNeeds, createActionButton, createBagButton, createGains, createVeil, createBuildBar, createBag, createAim } from './ui/camp.js';
 
 THREE.ColorManagement.enabled = false;
 
@@ -127,7 +128,8 @@ async function init() {
   // Sound: starts with the first touch (iOS rule), follows the explorer, can be switched off.
   const audio = createAudio({ on: !(saved && saved.settings && saved.settings.sound === false) });
   for (const ev of ['touchstart', 'touchend', 'pointerdown', 'keydown']) window.addEventListener(ev, () => audio.unlock(), { capture: true, passive: true });
-  const IMPACT_SFX = { chop: 'chop', build: 'hammer', craft: 'hammer', pick: 'pick', reach: 'pick', shake: 'rustle', eat: 'eat', drink: 'drink' };
+  // The sound of each gesture's impact ('' when the game plays its own: the bowstring, the sizzle).
+  const IMPACT_SFX = { chop: 'chop', build: 'hammer', craft: 'hammer', pick: 'pick', reach: 'pick', shake: 'rustle', eat: 'eat', drink: 'drink', shoot: '', throw: '', skin: 'slice', cook: '' };
   function footSurface(x, z) {
     const g = sampleHeight(hf, x, z), f = landmarks.floor(x, z);
     let onFloor = null;
@@ -247,6 +249,11 @@ async function init() {
     minimap.markers.push({ x: s.x, z: s.z, color: '#ff9b5e', label: b.house ? (s.type === 'maison' ? 'Ta maison' : 'Ta cabane') : '' });
   };
   for (const s of structs.list) markBuilding(s);
+  // The hunt: the aim follows where the camera looks.
+  const hunt = createHunting({
+    scene, fauna, player, inv, ground, audio, gains: (text, icon) => gains.push(text, icon), toast: say,
+    look: () => [-Math.sin(follow.yaw), -Math.cos(follow.yaw)], rand: () => Math.random(),
+  });
   const play = createPlay({
     player, model, day, inv, surv, res, structs, colliders, ground, water: landmarks.water,
     blocked: (x, z) => {
@@ -264,7 +271,10 @@ async function init() {
     makeGhost(type) { const g = createGhost(type); scene.add(g.group); buildBar.show(type); hud.classList.add('placing'); return g; },
     dropGhost(g) { scene.remove(g.group); g.dispose(); buildBar.hide(); hud.classList.remove('placing'); },
     onBuilt(s) { clearUnder(s); res.refresh(); markBuilding(s); villageCheck(); },
+    hunt, fauna,
   }, saved ? saved.hands : {});
+  const aimUi = createAim(hud);
+  const aimV = new THREE.Vector3();
   const needs = createNeeds(hud, () => openBag('sac'));
   const actBtn = createActionButton(hud, () => { if (!play.placing) play.press(); });
   const bagBtn = createBagButton(hud, () => toggleBag());
@@ -408,7 +418,11 @@ async function init() {
       if (e.type === 'step') audio.sfx('step', { surface: footSurface(player.pos[0], player.pos[2]), power: 0.55 + 0.5 * e.run });
       else if (e.type === 'land') audio.sfx('land', { surface: footSurface(e.x, e.z), power: 0.5 + 0.8 * e.impact });
       else if (e.type === 'stroke') audio.sfx('stroke', { power: e.style === 'crawl' ? 0.32 : 0.22 });
-      else if (e.type === 'impact') { audio.sfx(IMPACT_SFX[e.action] || 'rustle'); if (state === 'play') play.onImpact(e.action); }
+      else if (e.type === 'impact') {
+        const sn = e.action in IMPACT_SFX ? IMPACT_SFX[e.action] : 'rustle';
+        if (sn) audio.sfx(sn);
+        if (state === 'play') play.onImpact(e.action);
+      }
     }
     model.events.length = 0;
     if (sound.mode !== 'air' && player.mode === 'air' && player.vel[1] > 2) audio.sfx('jump');
@@ -504,6 +518,15 @@ async function init() {
       saveT += dt;
       if (saveT > 10) { saveT = 0; save(); }
     }
+    // The reticle on the animal the action button would shoot at (or the one being aimed at).
+    const offered = play.action && play.action.kind === 'shoot';
+    if (state === 'play' && !mapOpen && !bag.isOpen && (offered || hunt.locked) && hunt.marker(aimV)) {
+      const A = hunt.locked || hunt.aim || play.action.target;
+      const d = Math.hypot(aimV.x - player.pos[0], aimV.z - player.pos[2]);
+      aimV.project(camera);
+      if (aimV.z < 1 && Math.abs(aimV.x) < 1.1 && Math.abs(aimV.y) < 1.1) aimUi.set((aimV.x + 1) / 2 * view.w, (1 - aimV.y) / 2 * view.h, A.chance, `${Math.round(d)} m`, !!hunt.locked);
+      else aimUi.hide();
+    } else aimUi.hide();
     hud.classList.toggle('idle', state === 'play' && now - input.lastTouch > 6000 && !TEST);
 
     sky.update(s, camera.position, t);
@@ -526,7 +549,7 @@ async function init() {
   window.__ile = {
     ready: true,
     hf, day, player, follow, monitor, minimap, colliders, view, setMap, fauna, landmarks, disc, journal, toasts, save, model, traces, input, audio, vegetation, items, renderer, canopy, volcanoFx,
-    inv, surv, play, structs, res, bag, fire, openBag,
+    inv, surv, play, structs, res, bag, fire, openBag, hunt, groundAt: ground,
     applyQuality,
     setView(v) {
       free.track = v.track ? { id: v.track, off: v.off || [6, 2.5, 6] } : null;

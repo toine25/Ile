@@ -1,12 +1,17 @@
 // The explorer's hands: what can be done right here (the action button), and how each thing is
 // done — picking up, shaking a tree, cutting it down, drinking, eating, crafting, building with the
-// hammer, sitting by the fire, sleeping in a shelter, fainting and waking up safe.
+// hammer, sitting by the fire, sleeping in a shelter, fainting and waking up safe; and the hunt:
+// shooting the bow, throwing the spear, butchering, picking up a crab, grilling at the campfire.
 // findAction() is pure (tested); createPlay() ties the world, the bag and the gauges together.
-import { ITEMS, TOOLS, GOURD, DRINK, isFood } from './items.js';
+import { ITEMS, TOOLS, GOURD, DRINK, COOK, isFood } from './items.js';
+import { WEAPONS, GAME } from './hunt.js';
+import { STACK } from './inventory.js';
 import { BUILDINGS, canPlace, lockReason, PIER } from './build.js';
 import { FRUIT, CHOP } from '../world/resources.js';
 
 export const REACH = 1.8;
+/** Everyday gathering, which an animal in the aim takes the button from. */
+const GATHER = new Set(['pickup', 'fruit', 'chop', 'drink']);
 const NIGHT = (tod) => tod > 0.8 || tod < 0.22;
 const lower = (s) => s.charAt(0).toLowerCase() + s.slice(1);
 
@@ -26,10 +31,13 @@ export function distToBuilding(s, x, z) {
   return Math.hypot(x - s.x, z - s.z) - b.r;
 }
 
+/** How many raw things to grill are in the bag. */
+export const rawCount = (inv) => Object.keys(COOK).reduce((n, id) => n + inv.count(id), 0);
+
 /**
  * The best thing to do from (x, z) facing yaw: {kind, label, icon, target} or null.
  * c: {x, z, yaw, tod, now, pickups, plants, plantR(it), fruit(it), cut(it), hasAxe, water: [{x, z, r}],
- *     structures, thirsty, tired, gourdLow}
+ *     structures, thirsty, tired, gourdLow, carcasses?: [{id, x, z}], knife?, raw?}
  */
 export function findAction(c) {
   const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
@@ -64,12 +72,19 @@ export function findAction(c) {
       if (d < 0.6) offer({ kind: 'drink', target: w, label: drinkLabel, icon: '💧' }, d, w.x, w.z, 0.3);
     }
   }
+  for (const k of c.carcasses || []) {
+    const d = Math.hypot(k.x - c.x, k.z - c.z) - (k.id === 'gazelle' ? 0.5 : 0.1);
+    if (d > REACH) continue;
+    if (k.id === 'crabe') offer({ kind: 'collect', target: k, label: 'Ramasser le crabe', icon: ITEMS.crabe.icon }, d, k.x, k.z, 0);
+    else offer({ kind: 'skin', target: k, label: c.knife ? 'Dépecer la gazelle' : 'Dépecer (il faut un couteau)', icon: '🔪' }, d, k.x, k.z, 0);
+  }
   for (const s of c.structures) {
     const b = BUILDINGS[s.type], d = distToBuilding(s, c.x, c.z);
     if (d > 1.6) continue;
     if (!s.done) { offer({ kind: 'build', target: s, label: `Construire : ${lower(b.name)}`, icon: '🔨' }, d, s.x, s.z, -0.3); continue; }
     if (b.shelter && (NIGHT(c.tod) || c.tired)) offer({ kind: 'sleep', target: s, label: NIGHT(c.tod) ? 'Dormir jusqu’au matin' : 'Faire une sieste', icon: '🌙' }, d, s.x, s.z, 0.4);
     if (b.seat) offer({ kind: 'sit', target: s, label: b.fire ? 'S’asseoir près du feu' : 'S’asseoir sur le banc', icon: b.fire ? '🔥' : '🪑' }, d, s.x, s.z, 0.9);
+    if (b.fire && b.seat && c.raw > 0) offer({ kind: 'cook', target: s, label: `Faire griller (${c.raw})`, icon: '🍖' }, d, s.x, s.z, 0.2);
     if (b.garden && c.now - (s.harvest ?? 0) >= 1) offer({ kind: 'harvest', target: s, label: 'Récolter les patates douces', icon: '🍠' }, d, s.x, s.z, 0.1);
     if (b.water && wantsWater) offer({ kind: 'drink', target: s, label: drinkLabel, icon: '💧' }, d, s.x, s.z, 0.3);
   }
@@ -89,10 +104,10 @@ export function placementFor(type, x, z, yaw, turn) {
 /**
  * w: {player, model, day, inv, surv, res, structs, colliders, ground(x, z) (terrain without
  * buildings), water, blocked(x, z), audio, gains(text, icon), toast(text, icon, bold), veil,
- * teleport(x, z, yaw), spawn, save(), now()}
+ * teleport(x, z, yaw), spawn, save(), now(), hunt (createHunting), fauna}
  */
 export function createPlay(w, saved = {}) {
-  const { player, model, day, inv, surv, res, structs } = w;
+  const { player, model, day, inv, surv, res, structs, hunt } = w;
   const st = {
     work: null,        // {kind: 'chop' | 'build', target, stop} while hammering or cutting
     pending: null,     // {action, run()} done at the gesture's impact
@@ -187,6 +202,49 @@ export function createPlay(w, saved = {}) {
       case 'sleep':
         sleep(t);
         break;
+      case 'shoot': {
+        const L = hunt.lock();
+        if (!L) return;
+        faceTo(L.prey.x, L.prey.z);
+        const bow = L.weapon === 'arc';
+        gesture(bow ? 'shoot' : 'throw', bow ? 'bow' : 'spear', () => {
+          const fx = Math.sin(player.yaw), fz = Math.cos(player.yaw);
+          model.release();
+          hunt.release(bow
+            ? [player.pos[0] + fx * 0.6, player.pos[1] + 1.45, player.pos[2] + fz * 0.6]
+            : [player.pos[0] + fx * 0.5 - fz * 0.15, player.pos[1] + 1.7, player.pos[2] + fz * 0.5 + fx * 0.15]);
+        });
+        break;
+      }
+      case 'skin':
+        if (!hasTool('couteau')) { w.toast('Il te faut un couteau :', '🔪', 'fabrique-le dans ton sac'); return; }
+        faceTo(t.x, t.z);
+        gesture('skin', 'knife', () => {
+          if (t.o.state !== 'dead') return;
+          w.fauna.remove(t);
+          for (const [id, n] of Object.entries(GAME[t.id].meat)) gain(id, n);
+          w.save();
+        });
+        break;
+      case 'collect':
+        faceTo(t.x, t.z);
+        gesture('pick', null, () => {
+          if (t.o.state !== 'dead') return;
+          w.fauna.remove(t);
+          for (const [id, n] of Object.entries(GAME[t.id].meat)) gain(id, n);
+        });
+        break;
+      case 'cook':
+        faceTo(t.x, t.z);
+        gesture('cook', 'skewer', () => {
+          for (const [raw, done] of Object.entries(COOK)) {
+            const n = inv.count(raw);
+            if (n && inv.remove(raw, n)) gain(done, n);
+          }
+          w.audio.sfx('sizzle');
+          w.save();
+        });
+        break;
       default:
     }
   }
@@ -213,6 +271,7 @@ export function createPlay(w, saved = {}) {
   function faint() {
     const why = surv.soif <= 0 ? 'de soif' : surv.faim <= 0 ? 'de faim' : 'd’épuisement';
     st.work = null; st.pending = null; st.lockUntil = clock() + 4600;
+    if (hunt) hunt.unlock();
     model.cancel();
     w.veil.show(`Tu t’évanouis ${why}…`, '💫');
     setTimeout(() => {
@@ -240,15 +299,29 @@ export function createPlay(w, saved = {}) {
     gesture('drink', null, () => { st.gourd = Math.max(0, st.gourd - 1); surv.drink(GOURD.soif); w.gains(`Gourde : ${st.gourd}/${GOURD.sips}`, '🧉'); });
     return true;
   }
+  /** Why a thing cannot be made right now ('' when it can). */
+  function craftLock(id) {
+    const t = TOOLS[id];
+    if (!t) return 'Inconnu';
+    if (!t.gives && hasTool(id)) return 'Déjà dans ton sac';
+    if (t.needs && !hasTool(t.needs)) return `Il faut d’abord : ${lower(ITEMS[t.needs].name)}`;
+    if (t.gives && inv.count(id) + t.gives > STACK) return 'Ton sac en est plein';
+    if (!inv.has(t.cost)) return 'Il te manque des ressources';
+    return '';
+  }
   function craft(id) {
     const t = TOOLS[id];
-    if (!t || hasTool(id) || !inv.pay(t.cost)) return false;
-    inv.add(id, 1);
+    if (!t || craftLock(id) || !inv.pay(t.cost)) return false;
+    inv.add(id, t.gives || 1);
     if (id === 'gourde') st.gourd = 0;
     model.hold(null);
     model.act('craft');
     w.audio.sfx('craft');
-    w.toast('Fabriqué :', ITEMS[id].icon, ITEMS[id].name);
+    w.toast('Fabriqué :', ITEMS[id].icon, t.gives ? `${t.gives} ${lower(ITEMS[id].name)}` : ITEMS[id].name);
+    if ((id === 'arc' || id === 'lance') && !st.huntTip) {
+      st.huntTip = true;
+      setTimeout(() => w.toast('Pour chasser :', '🎯', 'tourne la vue vers un animal à portée, puis touche le bouton'), 2700);
+    }
     w.save();
     return true;
   }
@@ -344,7 +417,7 @@ export function createPlay(w, saved = {}) {
     const ev = surv.step(dt, { running: a.running, swimming: a.swimming, resting, sitting: !!st.sitting && !resting });
     if (ev === 'faint' && !locked()) faint();
     if (surv.enabled) {
-      const tips = { soif: ['Tu as soif…', '💧', 'bois à une source ou mange une noix de coco'], faim: ['Tu as faim…', '🍌', 'cueille des fruits'], energie: ['Plus beaucoup d’énergie…', '⚡', 'assieds-toi près d’un feu ou dors dans un abri'] };
+      const tips = { soif: ['Tu as soif…', '💧', 'bois à une source ou mange une noix de coco'], faim: ['Tu as faim…', '🍌', 'cueille des fruits ou fais griller du gibier'], energie: ['Plus beaucoup d’énergie…', '⚡', 'assieds-toi près d’un feu ou dors dans un abri'] };
       for (const k of ['soif', 'faim', 'energie']) {
         const low = surv[k] < 0.2;
         if (low && !st.lowSaid[k]) { st.lowSaid[k] = true; w.toast(tips[k][0], tips[k][1], tips[k][2]); w.audio.sfx('need'); }
@@ -352,16 +425,35 @@ export function createPlay(w, saved = {}) {
       }
     }
     // What the action button offers (refreshed a few times a second).
+    // The hunt: arrows and the spear in flight, and what the aim would pick right now.
+    const free = !st.placing && !locked() && player.mode === 'walk' && !st.work && !st.sitting && !model.busy;
+    if (hunt) {
+      hunt.update(dt, free);
+      // Turn toward the animal while drawing the bow or winding up the spear.
+      const L = hunt.locked;
+      if (L && (model.action === 'shoot' || model.action === 'throw')) {
+        const want = Math.atan2(L.prey.x - player.pos[0], L.prey.z - player.pos[2]);
+        let d = want - player.yaw;
+        while (d > Math.PI) d -= Math.PI * 2;
+        while (d < -Math.PI) d += Math.PI * 2;
+        player.yaw += d * (1 - Math.exp(-12 * dt));
+      } else if (L && !model.busy) hunt.unlock();
+    }
     st.findT -= dt;
     if (st.findT <= 0) {
       st.findT = 0.15;
-      st.action = st.placing || locked() || player.mode !== 'walk' ? null : findAction({
+      const near = st.placing || locked() || player.mode !== 'walk' ? null : findAction({
         x: player.pos[0], z: player.pos[2], yaw: player.yaw, tod: day.tod, now: now(),
         pickups: res.pickups, plants: res.plants, plantR, fruit: (it) => res.hasFruit(it, now()), cut: res.isCut,
         hasAxe: hasTool('hache'), water: w.water, structures: structs.list,
         thirsty: surv.soif < 0.97 || !surv.enabled, tired: surv.enabled && surv.energie < 0.5,
         gourdLow: hasTool('gourde') && st.gourd < GOURD.sips,
+        carcasses: w.fauna ? w.fauna.carcasses() : [], knife: hasTool('couteau'), raw: rawCount(inv),
       });
+      // Game in the aim wins over everyday gathering (turn away to pick things up), not over the rest.
+      const A = hunt && free ? hunt.aim : null;
+      const shoot = A ? { kind: 'shoot', target: A, label: WEAPONS[A.weapon].label, icon: WEAPONS[A.weapon].icon } : null;
+      st.action = shoot && (!near || GATHER.has(near.kind)) ? shoot : near;
     }
     updatePlacing();
     // The torch: in hand at night when there is one in the bag and the hands are free.
@@ -392,7 +484,7 @@ export function createPlay(w, saved = {}) {
     /** The joystick moved: stop working. */
     interrupt() { if (st.work) { st.work.stop = true; st.work = null; } },
     hp: (it) => st.hp.get(it),
-    eat, sip, craft, canBuild,
+    eat, sip, craft, craftLock, canBuild,
     placeStart, placeTurn, placeCancel, placeConfirm,
     faint,
     toJSON() { return { gourd: st.gourd, shelter: st.shelter }; },

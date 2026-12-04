@@ -115,7 +115,7 @@ describe('recipes', () => {
   });
 
   it('names the tools and food in French and knows what is food', () => {
-    for (const id of Object.keys(TOOLS)) expect(ITEMS[id].kind).toBe('tool');
+    for (const [id, t] of Object.entries(TOOLS)) expect(ITEMS[id].kind).toBe(t.gives ? 'ammo' : 'tool');
     expect(isFood('banane')).toBe(true);
     expect(isFood('hache')).toBe(false);
     expect(GOURD.sips).toBeGreaterThan(1);

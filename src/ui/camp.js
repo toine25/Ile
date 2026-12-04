@@ -66,6 +66,26 @@ export function createActionButton(root, onPress) {
   };
 }
 
+/** The hunting reticle over the animal in the aim: green when the shot is easy, orange, then red. */
+export function createAim(root) {
+  const a = el('div', '', '<i class="ar"></i><b class="ad"></b>');
+  a.id = 'aim';
+  root.appendChild(a);
+  const d = a.querySelector('.ad');
+  let shown = false, txt = '', tone = '';
+  return {
+    set(x, y, chance, label, locked) {
+      if (!shown) { shown = true; a.classList.add('on'); }
+      a.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+      const t = chance >= 0.7 ? 'good' : chance >= 0.45 ? 'mid' : 'far';
+      if (t !== tone) { a.classList.remove(tone || 'x'); a.classList.add(t); tone = t; }
+      a.classList.toggle('lock', !!locked);
+      if (label !== txt) { txt = label; d.textContent = label; }
+    },
+    hide() { if (shown) { shown = false; a.classList.remove('on'); } },
+  };
+}
+
 /** The bag button (above the jump button). */
 export function createBagButton(root, onTap) {
   const b = el('div', 'btn fade', '<span class="bgi">🎒</span><i class="dot"></i>');
@@ -187,8 +207,8 @@ export function createBag(root, api) {
     const it = ITEMS[sel];
     detail.innerHTML = `<div class="bbig">${it.icon}</div><h3>${it.name}</h3>`;
     const p = el('p', 'btext');
-    if (it.kind === 'food') p.textContent = `Se mange : ${foodLine(it.food)}`;
-    else if (it.kind === 'tool') p.textContent = TOOLS[sel].text;
+    if (it.kind === 'food') p.textContent = `Se mange : ${foodLine(it.food)}${it.raw ? '. Bien meilleur grillé au feu de camp !' : ''}`;
+    else if (it.kind === 'tool' || it.kind === 'ammo') p.textContent = TOOLS[sel].text;
     else p.textContent = 'Sert à fabriquer des outils et à construire.';
     detail.appendChild(p);
     if (it.kind === 'food') button('Manger', true, () => { if (api.play.eat(sel)) api.onClose(); });
@@ -196,14 +216,18 @@ export function createBag(root, api) {
   }
   function drawCraft() {
     const ids = Object.keys(TOOLS);
-    if (!sel || !TOOLS[sel]) sel = ids.find((id) => !api.inv.count(id) && api.inv.has(TOOLS[id].cost)) || ids[0];
+    if (!sel || !TOOLS[sel]) sel = ids.find((id) => !TOOLS[id].gives && !api.play.craftLock(id)) || ids[0];
     for (const id of ids) {
-      const owned = api.inv.count(id) > 0, can = !owned && api.inv.has(TOOLS[id].cost);
-      tile(id, ITEMS[id].icon, ITEMS[id].name, owned ? '✓' : can ? '✦' : '', owned ? 'owned' : can ? 'can' : 'locked');
+      const t = TOOLS[id], n = api.inv.count(id), why = api.play.craftLock(id);
+      const owned = !t.gives && n > 0, can = !why;
+      const badge = t.gives ? (n ? `${n}` : can ? '✦' : '') : owned ? '✓' : can ? '✦' : '';
+      tile(id, ITEMS[id].icon, ITEMS[id].name, badge, owned ? 'owned' : can ? 'can' : 'locked');
     }
-    const t = TOOLS[sel], owned = api.inv.count(sel) > 0;
-    detail.innerHTML = `<div class="bbig">${ITEMS[sel].icon}</div><h3>${ITEMS[sel].name}</h3><p class="btext">${t.text}</p><div class="chips">${chips(t.cost)}</div>`;
-    button(owned ? 'Déjà dans ton sac' : 'Fabriquer', !owned && api.inv.has(t.cost), () => { if (api.play.craft(sel)) api.onClose(); });
+    const t = TOOLS[sel], why = api.play.craftLock(sel), owned = !t.gives && api.inv.count(sel) > 0;
+    const need = t.needs ? `<span class="chip ${api.inv.count(t.needs) ? 'ok' : 'no'}">${ITEMS[t.needs].icon} outil</span>` : '';
+    detail.innerHTML = `<div class="bbig">${ITEMS[sel].icon}</div><h3>${ITEMS[sel].name}</h3><p class="btext">${t.text}</p><div class="chips">${chips(t.cost)}${need}</div>`;
+    if (why && !owned && why.startsWith('Il faut')) detail.appendChild(el('p', 'bwhy', why));
+    button(owned ? 'Déjà dans ton sac' : t.gives ? `Fabriquer ×${t.gives}` : 'Fabriquer', !why, () => { if (api.play.craft(sel)) api.onClose(); });
   }
   function drawBuild() {
     if (!sel || !BUILDINGS[sel]) sel = BUILD_ORDER.find((id) => !api.play.canBuild(id)) || BUILD_ORDER[0];

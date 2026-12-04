@@ -59,5 +59,28 @@ export function createFauna(scene, env) {
       for (const g of parts) g.targets(out);
       return out;
     },
+    // ---- Hunting (see game/hunt.js) ----
+    /** Game within d metres of (x, z): [{id, x, y, z, vx, vz, alive, o, src}]. */
+    prey(x, z, d) {
+      const out = [];
+      ground.prey(out, x, z, d);
+      sea.prey(out, x, z, d);
+      return out;
+    },
+    /** Refresh a prey entry to where the animal is now. */
+    track: (e) => e.src.track(e),
+    /** The shot hits: the animal falls (or a fish is caught); false if it was already down. */
+    kill: (e, fromX, fromZ) => e.src.kill(e.o, fromX, fromZ),
+    carcasses() {
+      const out = [];
+      ground.carcasses(out);
+      return out;
+    },
+    /** A carcass butchered or picked up. */
+    remove: (c) => c.src.remove(c.o),
+    /** Droplets where something meets the water. */
+    splash(x, y, z, power = 0.5) { ctx.spray.splash(x, y, z, power); },
+    /** Something landed loudly at (x, z): animals within r flee. */
+    scare(x, z, r = 14) { ground.scare(x, z, r); sea.scare(x, z, r); },
   };
 }

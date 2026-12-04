@@ -4,7 +4,8 @@
 // - rest: breathing, weight shifts, looking around, blinking, a stretch now and then;
 // - jumps with tucked legs and a landing that bends the knees;
 // - three swims: treading water, breaststroke, front crawl with body roll and a breath to the side;
-// - gestures for the survival: pick, reach, shake, chop, drink, eat, build, craft, sit, sleep.
+// - gestures for the survival: pick, reach, shake, chop, drink, eat, build, craft, sit, sleep;
+//   and for the hunt: shoot (the bow), throw (the spear), skin (kneeling with the knife), cook.
 // Poses are Euler angles per bone (order ZXY, bind rotations are identity, so angles read in the
 // explorer's frame: x bends forward/back, z swings sideways, y twists). Left is +x, forward +z.
 import * as THREE from 'three';
@@ -37,6 +38,13 @@ const bump = (u, a, b, f = 0.08) => smooth(a - f, a + f, u) * (1 - smooth(b - f,
 // hits(t) is how many have landed after t seconds.
 const once = (at) => (t) => (t >= at ? 1 : 0);
 const every = (start, period, n) => (t) => Math.max(0, Math.min(n, Math.floor((t - start) / period) + 1));
+const mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+/** Kneeling on the right knee, left foot flat (craft, skin, cook). */
+function kneel(A, k) {
+  A.hips(0, -0.44 * k, -0.08 * k);
+  A.e('thighR', -1.45 * k, 0, 0); A.e('shinR', 1.5 * k, 0, 0); A.e('footR', -0.05 * k, 0, 0);
+  A.e('thighL', 0.05 * k, 0, 0.05 * k); A.e('shinL', 1.55 * k, 0, 0); A.e('footL', 0.75 * k, 0, 0);
+}
 
 export const ACTIONS = {
   pick: {
@@ -199,6 +207,68 @@ export const ACTIONS = {
       for (const [s, sg] of SIDES) { A.e('upperArm' + s, -2.85 * k, 0, 0.25 * sg * k); A.e('foreArm' + s, -0.25 * k, 0, 0); A.curl(s, -0.1 * k); }
       A.jaw(0.4 * bump(u, 0.3, 0.6, 0.1));
       A.lids(0.6 * bump(u, 0.3, 0.6, 0.1));
+    },
+  },
+  // The bow: raise it, nock, draw to the cheek, hold, loose (the impact), lower.
+  shoot: {
+    dur: 1.6,
+    hits: once(0.9),
+    pose(A, u) {
+      const k = bump(u, 0.12, 0.86, 0.1);
+      const draw = smooth(0.24, 0.5, u), rel = smooth(0.56, 0.6, u);
+      // Side-on: the left shoulder toward the animal, the head turned back to it.
+      A.hips(0, -0.04 * k, 0);
+      A.e('spine', 0, -0.32 * k, 0); A.e('chest', -0.04 * k, -0.22 * k, 0);
+      A.e('neck', 0, 0.28 * k, 0); A.e('head', 0, 0.22 * k, 0);
+      A.hand('L', [0.05, 1.45, 0.64], k);
+      const nock = [0.03, 1.46, 0.5], anchor = [-0.08, 1.52, 0.06], after = [-0.2, 1.5, -0.05];
+      A.hand('R', rel > 0 ? mix(anchor, after, rel) : mix(nock, anchor, draw), k);
+      A.curl('L', 1.15 * k); A.curl('R', 0.85 * k * (1 - rel));
+    },
+  },
+  // The spear: wind up over the shoulder, a long stride of the arm, let go, follow through.
+  throw: {
+    dur: 1.5,
+    hits: once(0.84),
+    pose(A, u) {
+      const k = bump(u, 0.06, 0.88, 0.1);
+      const wind = smooth(0.08, 0.42, u), fly = smooth(0.5, 0.58, u), follow = smooth(0.58, 0.8, u);
+      const back = wind * (1 - fly);
+      A.hips(0, -0.06 * k, (-0.08 * back + 0.12 * fly) * k);
+      A.e('spine', (-0.12 * back + 0.32 * fly * (1 - 0.5 * follow)) * k, (-0.5 * back + 0.25 * fly) * k, 0);
+      A.e('chest', (-0.05 * back + 0.1 * fly) * k, (-0.25 * back + 0.15 * fly) * k, 0);
+      A.e('neck', 0, (0.45 * back - 0.2 * fly) * k, 0); A.e('head', 0, (0.3 * back - 0.1 * fly) * k, 0);
+      const R0 = [-0.22, 1.2, 0.15], R1 = [-0.3, 1.68, -0.42], R2 = [-0.12, 1.62, 0.62], R3 = [-0.02, 1.12, 0.42];
+      A.hand('R', u < 0.5 ? mix(R0, R1, wind) : u < 0.58 ? mix(R1, R2, fly) : mix(R2, R3, follow), k);
+      A.hand('L', mix([0.22, 1.5, 0.55], [0.28, 0.95, -0.05], fly), k * wind);
+      A.curl('R', 1.15 * k * (1 - fly)); A.curl('L', 0.3 * k);
+    },
+  },
+  // Butchering: kneeling by the carcass, the knife at work.
+  skin: {
+    dur: 2.8, legsFK: true,
+    hits: once(2.1),
+    pose(A, u, t) {
+      const k = bump(u, 0.1, 0.9, 0.1), w = Math.sin(t * TAU * 2.2);
+      kneel(A, k);
+      A.hips(0, -0.06 * k, -0.02 * k);
+      A.e('spine', 0.48 * k, 0, 0); A.e('chest', 0.14 * k, 0, 0); A.e('neck', 0.3 * k, 0, 0); A.e('head', 0.2 * k, 0, 0);
+      A.hand('R', [-0.06 + 0.05 * w, 0.34, 0.56 + 0.04 * w], k);
+      A.hand('L', [0.13, 0.32, 0.5], k);
+      A.curl('R', 1.1 * k); A.curl('L', 0.6 * k);
+    },
+  },
+  // Grilling: kneeling at the campfire, the skewer held over the flames and turned.
+  cook: {
+    dur: 3.4, legsFK: true,
+    hits: once(2.9),
+    pose(A, u, t) {
+      const k = bump(u, 0.1, 0.9, 0.1), w = Math.sin(t * TAU * 0.8);
+      kneel(A, k);
+      A.e('spine', 0.22 * k, 0, 0); A.e('neck', 0.2 * k, 0, 0); A.e('head', 0.1 * k, 0, 0);
+      A.hand('R', [-0.08, 0.74 + 0.02 * w, 0.48], k);
+      A.hand('L', [0.17, 0.52, 0.3], k * 0.8);
+      A.curl('R', 1.0 * k); A.curl('L', 0.5 * k);
     },
   },
 };
@@ -645,6 +715,8 @@ export function createAnimator(rig, root) {
     events,
     get busy() { return !!act && (act.def.loop ? !act.cancel : act.t < act.def.dur); },
     get action() { return act ? act.name : null; },
+    /** Seconds into the current gesture. */
+    get actT() { return act ? act.t : 0; },
     get wet() { return st8.wet; },
     /** Out of breath after running (0..1), and the breathing cycle (−1 exhale … 1 inhale). */
     get fatigue() { return st8.fatigue; },
