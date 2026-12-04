@@ -356,7 +356,10 @@ void main() {
   vec3 n = normalize(vN);
   vec3 V = normalize(cameraPosition - vWorld);
   vec3 alb = vColor * (1.0 - 0.18 * uWet);
-  vec3 col = toonLight(alb, n, 1.0);
+  // In the jungle the explorer walks through shade and flecks of sun, like the plants around.
+  float cover = canopyAt(uPlayer.xz);
+  float sun = leafSun(vWorld, cover);
+  vec3 col = toonLightK(alb, n, 1.0, sun, leafSky(cover));
   float rim = pow(1.0 - max(dot(n, V), 0.0), 3.0);
   col += (uSunColor * 0.4 + uSkyTop * 0.12) * rim * 0.5;
   // Wet skin and cloth shine a little after a swim.

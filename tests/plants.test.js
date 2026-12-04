@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildPlantGeometries, BLADE_TYPES, BLADE, CARD, CARD_TYPES } from '../src/world/plants.js';
+import { buildPlantGeometries, BLADE_TYPES, BLADE, CARD, CARD_TYPES, HINGED } from '../src/world/plants.js';
 import { CARD_CELLS } from '../src/world/leafTextures.js';
 
 const geos = buildPlantGeometries();
@@ -28,13 +28,14 @@ describe('plant geometry', () => {
   });
 
   it('builds the big canopies from many leafy clumps', () => {
-    for (const type of ['feuillu', 'fromager', 'acacia', 'baobab']) expect(leafTris(geos[type].hi), type).toBeGreaterThanOrEqual(650);
+    for (const type of ['feuillu', 'fromager', 'acacia', 'baobab', 'figuier']) expect(leafTris(geos[type].hi), type).toBeGreaterThanOrEqual(650);
   });
 
   it('cuts palm, banana and fern leaves into their own shapes, and only those use cut-out blades', () => {
     expect(uvKinds(geos.cocotier.hi)).toContain(BLADE.palm);
     expect(uvKinds(geos.bananier.hi)).toContain(BLADE.banana);
     expect(uvKinds(geos.fougere.hi)).toContain(BLADE.fern);
+    expect(uvKinds(geos.palmier.hi)).toContain(BLADE.palm);
     const CUT = [BLADE.palm, BLADE.banana, BLADE.fern];
     for (const [type, { hi, lo }] of Object.entries(geos)) {
       const cut = [...uvKinds(hi), ...(lo ? uvKinds(lo) : [])].some((k) => CUT.includes(k));
@@ -43,7 +44,7 @@ describe('plant geometry', () => {
   });
 
   it('dresses the leafy crowns with painted leaf sprays, from the right part of the atlas', () => {
-    const want = { feuillu: CARD_CELLS.broad, hibiscus: CARD_CELLS.broad, acacia: CARD_CELLS.fine, baobab: CARD_CELLS.fine, pin: CARD_CELLS.needle, fromager: CARD_CELLS.tropical };
+    const want = { feuillu: CARD_CELLS.broad, hibiscus: CARD_CELLS.broad, acacia: CARD_CELLS.fine, baobab: CARD_CELLS.fine, pin: CARD_CELLS.needle, fromager: CARD_CELLS.tropical, figuier: CARD_CELLS.tropical, buisson: CARD_CELLS.broad };
     expect(Object.fromEntries(CARD_TYPES)).toEqual(want);
     for (const [type, { cards }] of Object.entries(geos)) {
       if (!(type in want)) { expect(cards, type).toBeNull(); continue; }
@@ -78,5 +79,45 @@ describe('plant geometry', () => {
 
   it('marks rocks as stone so they get no bark', () => {
     expect([...uvKinds(geos.rocher.hi)]).toEqual([BLADE.stone]);
+  });
+
+  it('lights the mushroom caps from within, and nothing else', () => {
+    for (const [type, { hi, lo }] of Object.entries(geos)) {
+      const glow = [...uvKinds(hi), ...(lo ? uvKinds(lo) : [])].includes(BLADE.glow);
+      expect(glow, type).toBe(type === 'champignons');
+    }
+  });
+
+  it('gives the flytrap hinged lobes that close toward each other, and only the flytrap', () => {
+    expect([...HINGED]).toEqual(['dionee']);
+    const g = geos.dionee.hi, ax = g.attributes.aAxis, pv = g.attributes.aPivot;
+    expect(ax && pv).toBeTruthy();
+    let hinged = 0, plus = 0, minus = 0;
+    for (let i = 0; i < ax.count; i++) {
+      const w = ax.getW(i);
+      if (w === 0) continue;
+      hinged++;
+      if (w > 0) plus++; else minus++;
+      expect(Math.abs(w)).toBeLessThan(Math.PI / 2);
+      expect(Math.hypot(ax.getX(i), ax.getY(i), ax.getZ(i))).toBeCloseTo(1, 4);
+    }
+    expect(hinged).toBeGreaterThan(200);
+    expect(Math.abs(plus - minus)).toBeLessThan(hinged * 0.1);   // two lobes per trap, turning opposite ways
+    for (const [type, { hi }] of Object.entries(geos)) if (type !== 'dionee') expect(hi.attributes.aAxis, type).toBeUndefined();
+  });
+
+  it('builds pitchers for the pitcher plants: hollow cups taller than wide', () => {
+    for (const type of ['nepenthes', 'sarracenie']) {
+      const g = geos[type].hi;
+      expect(uvKinds(g), type).toContain(BLADE.smooth);
+      g.computeBoundingBox();
+      expect(g.boundingBox.max.y, type).toBeGreaterThan(0.3);
+    }
+  });
+
+  it('wraps bark around the new trees and their roots', () => {
+    const bark = (g) => { const u = g.attributes.aUV.array; let n = 0; for (let i = 0; i < u.length; i += 2) if (u[i] <= BLADE.bark && u[i] >= BLADE.bark - 1) n++; return n; };
+    for (const type of ['figuier', 'tronc']) expect(bark(geos[type].hi), type).toBeGreaterThan(100);
+    for (const type of ['palmier', 'bambou']) expect(bark(geos[type].hi), type).toBe(0);
   });
 });

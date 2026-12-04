@@ -16,6 +16,8 @@ export const U = {
   uPlayer: { value: new THREE.Vector3(0, 0, 0) },
   uCove: { value: new THREE.Vector4(0, 0, 1, 0) },  // x, z, radius, strength of the night glow
   uLava: { value: new THREE.Vector4(0, 0, 0, 0) },  // x, y, z, radius of the lava lake (0 = none)
+  uHaze: { value: new THREE.Vector4(0.6, 0.7, 0.6, 0) }, // colour and strength of the jungle mist
+  uCanopy: { value: null },  // canopy cover map (see canopy.js)
 };
 
 export const COMMON_GLSL = /* glsl */ `
@@ -33,6 +35,8 @@ uniform vec2 uWind;
 uniform vec3 uPlayer;
 uniform vec4 uCove;
 uniform vec4 uLava;
+uniform vec4 uHaze;
+uniform sampler2D uCanopy;
 
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -45,13 +49,24 @@ float vnoise(vec2 p) {
   return mix(mix(hash12(i), hash12(i + vec2(1, 0)), u.x),
              mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), u.x), u.y);
 }
-// Two soft light bands + hemisphere ambient: painterly, not flat.
-vec3 toonLight(vec3 albedo, vec3 n, float occl) {
+// Two soft light bands + hemisphere ambient: painterly, not flat. sunK and ambK dim the sun and
+// the sky light (shade under the leaves).
+vec3 toonLightK(vec3 albedo, vec3 n, float occl, float sunK, float ambK) {
   float ndl = dot(n, uLightDir);
   float d = smoothstep(-0.08, 0.22, ndl) * 0.62 + smoothstep(0.35, 0.65, ndl) * 0.38;
   vec3 hemi = mix(uAmbient * 0.5, uAmbient * 0.78 + uSkyTop * 0.1, n.y * 0.5 + 0.5);
-  return albedo * (hemi * occl + uSunColor * d * mix(0.75, 1.0, occl));
+  return albedo * (hemi * occl * ambK + uSunColor * d * mix(0.75, 1.0, occl) * sunK);
 }
+vec3 toonLight(vec3 albedo, vec3 n, float occl) { return toonLightK(albedo, n, occl, 1.0, 1.0); }
+// How closed the leaf roof is over a ground spot (0 open sky … 1 jungle canopy).
+float canopyAt(vec2 xz) { return texture2D(uCanopy, xz / 1536.0 + 0.5).r; }
+// Sunlight under the leaves: deep shade pierced by flecks of sun that drift with the wind.
+float leafSun(vec3 p, float cover) {
+  vec2 q = p.xz * 0.27 + p.y * 0.11 + uWind * uTime * 0.06;
+  float f = smoothstep(0.6, 0.71, vnoise(q) * 0.62 + vnoise(q * 2.7 + 5.3) * 0.38);
+  return mix(1.0, 0.15 + 0.85 * f, cover);
+}
+float leafSky(float cover) { return mix(1.0, 0.66, cover); }
 // Gentle highlight shoulder so bright sand and sky never clip harshly.
 vec3 shoulder(vec3 c) {
   vec3 x = max(c - 0.78, 0.0);
@@ -59,7 +74,10 @@ vec3 shoulder(vec3 c) {
 }
 vec3 applyFog(vec3 col, float dist) {
   float f = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
-  return shoulder(mix(col, uFogColor, clamp(f, 0.0, 1.0)));
+  col = mix(col, uFogColor, clamp(f, 0.0, 1.0));
+  // Jungle mist: soft green-gold layers between the trunks while the explorer walks in the forest.
+  col = mix(col, uHaze.rgb, uHaze.a * (1.0 - exp(-dist / 55.0)));
+  return shoulder(col);
 }
 `;
 

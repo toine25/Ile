@@ -1,4 +1,4 @@
-// What can be found on the island (the carnet's 40 entries) and the rules that find them.
+// What can be found on the island (the carnet's 50 entries) and the rules that find them.
 import { LANDMARKS, COVE } from '../world/landmarks.js';
 import { FLORA } from '../world/flora.js';
 import { POOLS, VOLCANO } from '../config.js';
@@ -49,6 +49,24 @@ const PLANTS = {
   pin: ['🌲', 'Il pousse sur les pentes fraîches du volcan et sur les falaises balayées par le vent.'],
   feuillu: ['🍃', 'L’arbre des forêts d’altitude, souvent pris dans la brume du matin.'],
   arbremort: ['🥀', 'Blanchi par le soleil et la cendre du volcan, il reste debout depuis des années.'],
+  palmier: ['🌴', 'Un palmier élancé qui pousse en touffe à l’ombre des grands arbres. Ses palmes forment des arches au-dessus des sentiers.'],
+  figuier: ['🪢', 'Il commence sa vie tout en haut d’un autre arbre, laisse pendre ses racines jusqu’au sol, puis l’enveloppe tout entier. Ses racines tressées forment son tronc.'],
+  bambou: ['🎋', 'Une herbe géante ! Elle peut grandir de presque un mètre en un seul jour. Dans le vent, les tiges s’entrechoquent doucement.'],
+  buisson: ['🫐', 'Un fouillis de feuilles et de petites baies qui borde les sentiers de la jungle. Les oiseaux adorent s’y cacher.'],
+  alocasia: ['🐘', 'Ses feuilles en forme de cœur sont si grandes qu’on pourrait s’en servir de parapluie.'],
+  tronc: ['🐞', 'Un vieil arbre tombé il y a bien longtemps. La mousse, les champignons et les insectes en ont fait leur maison.'],
+  champignons: ['🍄', 'Le jour, on les remarque à peine. La nuit, leurs chapeaux brillent d’une douce lumière bleue dans le sous-bois.'],
+  nepenthes: ['🏺', 'Une plante carnivore ! Au bout de ses vrilles pendent des urnes pleines d’un liquide sucré : les insectes qui s’y posent glissent au fond.'],
+  dionee: ['🪤', 'Une plante carnivore géante. Ses pièges rouges bordés de dents se referment dès qu’on s’approche… Tout doux !'],
+  sarracenie: ['🎺', 'Une plante carnivore en forme de trompette, qui aime les endroits humides. Les insectes attirés par son nectar tombent au fond du tube.'],
+};
+const PLANT_HINTS = {
+  bambou: 'en bosquets dans la jungle, souvent près de l’eau.',
+  alocasia: 'dans le sous-bois humide de la jungle.',
+  champignons: 'dans le sous-bois ; la nuit, ils brillent.',
+  nepenthes: 'dans le sous-bois de la jungle, parmi les fougères.',
+  dionee: 'cachée dans la jungle, au bord des sentiers.',
+  sarracenie: 'elle aime les endroits humides, près de l’eau.',
 };
 
 const WONDERS = [
@@ -94,6 +112,7 @@ const HINTS = {
 };
 const WHERE = { plage: 'les plages', savane: 'la savane', jungle: 'la jungle', foret: 'la forêt d’altitude', volcan: 'les pentes du volcan', falaises: 'les falaises du nord' };
 const plantHint = (id) => {
+  if (PLANT_HINTS[id]) return PLANT_HINTS[id];
   const top = Object.entries(FLORA[id].biomes).sort((a, b) => b[1] - a[1])[0][0];
   return `il pousse surtout dans ${WHERE[top] || 'l’île'}.`;
 };

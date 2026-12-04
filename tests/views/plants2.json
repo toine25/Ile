@@ -1,0 +1,117 @@
+[
+ {
+  "name": "P-nepenthes",
+  "eval": "document.querySelectorAll('#hud,#toasts,#bBook,#mini,#bSound').forEach(e=>e.style.visibility='hidden');window.__ile.drive=null",
+  "player": [
+   226,
+   96
+  ],
+  "pos": [
+   219.6,
+   18.6,
+   107.2
+  ],
+  "look": [
+   218.0,
+   17.8,
+   108.6
+  ],
+  "tod": 0.45,
+  "wait": 1500
+ },
+ {
+  "name": "P-dionee",
+  "player": [
+   226,
+   96
+  ],
+  "pos": [
+   220.4,
+   18.9,
+   104.4
+  ],
+  "look": [
+   218.8,
+   17.9,
+   105.6
+  ],
+  "tod": 0.45,
+  "wait": 1200
+ },
+ {
+  "name": "P-sarracenie",
+  "player": [
+   226,
+   96
+  ],
+  "pos": [
+   204.8,
+   19.1,
+   111.2
+  ],
+  "look": [
+   203.4,
+   18.1,
+   112.7
+  ],
+  "tod": 0.45,
+  "wait": 1200
+ },
+ {
+  "name": "P-figuier",
+  "player": [
+   226,
+   96
+  ],
+  "pos": [
+   203.5,
+   20.5,
+   125.5
+  ],
+  "look": [
+   214.9,
+   25,
+   114.7
+  ],
+  "tod": 0.42,
+  "wait": 1200
+ },
+ {
+  "name": "P-tronc",
+  "player": [
+   226,
+   96
+  ],
+  "pos": [
+   192.5,
+   19.6,
+   124.5
+  ],
+  "look": [
+   196.9,
+   18.0,
+   119.9
+  ],
+  "tod": 0.42,
+  "wait": 1200
+ },
+ {
+  "name": "P-bambou",
+  "player": [
+   226,
+   96
+  ],
+  "pos": [
+   208,
+   19.8,
+   99
+  ],
+  "look": [
+   213.5,
+   23,
+   105.2
+  ],
+  "tod": 0.42,
+  "wait": 1200
+ }
+]

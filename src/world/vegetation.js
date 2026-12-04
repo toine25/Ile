@@ -1,66 +1,93 @@
 // Vegetation: deterministic placement + instanced rendering with distance LOD, wind and near grass.
-import { FLORA, DENSITY } from './flora.js';
-import { heightAt, biomeAt, regionAt, findSpawn } from './terrain.js';
-import { mulberry32 } from './noise.js';
-import { LANDMARK_POS, POOLS, TERRACES } from '../config.js';
+import { FLORA, DENSITY, MULT, UNDERSTORY, TALL } from './flora.js';
+import { heightAt, biomeAt, regionAt, findSpawn, moistureAt } from './terrain.js';
+import { mulberry32, createNoise2D, fbm } from './noise.js';
+import { LANDMARK_POS, POOLS, TERRACES, CASCADE } from '../config.js';
 
-const CELL = 7.5;
-const UNDERSTORY = {
-  jungle: { p: 0.55, types: ['fougere', 'heliconia', 'bananier', 'heliconia', 'hibiscus'] },
-  foret: { p: 0.35, types: ['fougere', 'rocher', 'fougere'] },
-};
+const CELL = 3.6;
 const MAX_SLOPE = Math.tan((38 * Math.PI) / 180);
+// The wild jungle is a labyrinth: winding paths (the zero line of a noise, 3 to 5 m wide) run
+// between walls of trunks, bushes and roots, and open now and then onto a sunny clearing.
+const PATH = 0.04, WALL = 0.09;
+const pathNoise = createNoise2D(4242), roomNoise = createNoise2D(777);
+/** 0 on a jungle path's centre line, growing away from it (paths are where this is below 0.04). */
+export const pathAt = (x, z) => Math.abs(fbm(pathNoise, x / 75, z / 75, 2));
+/** A clearing in the wild forest: open sky, flowers and carnivorous plants, no trees. */
+export const clearingAt = (x, z) => roomNoise(x / 55, z / 55) > 0.62;
+export const isPath = (x, z) => pathAt(x, z) < PATH;
 
-/** Place plants over the island. Returns [{type, x, z, s, r, tint, giant?}]. */
-export function scatter(seed, densityMul) {
+function pickWeighted(options, r) {
+  let total = 0;
+  for (const [, w] of options) total += w;
+  let acc = r * total;
+  for (const [t, w] of options) { acc -= w; if (acc <= 0) return t; }
+  return options[options.length - 1][0];
+}
+
+/**
+ * Place plants over the island. Returns [{type, x, z, s, r, tint, giant?}].
+ * height(x, z) gives the ground (heightAt by default; the game passes its faster heightfield).
+ */
+export function scatter(seed, densityMul, height = heightAt) {
   const rand = mulberry32(seed);
   const out = [];
-  const sp = findSpawn();
+  const sp = findSpawn(height);
   const landmarks = [...Object.values(LANDMARK_POS), ...POOLS.map((p) => ({ x: p.x, z: p.z, clear: p.r + 4 })), { x: sp.x, z: sp.z, clear: 16 }];
+  const water = [...POOLS, { x: CASCADE.x, z: CASCADE.z }];
+  const blocked = (x, z) => landmarks.some((l) => (x - l.x) ** 2 + (z - l.z) ** 2 <= l.clear * l.clear);
+  const slope = (x, z) => Math.hypot(height(x + 2, z) - height(x - 2, z), height(x, z + 2) - height(x, z - 2)) / 4;
+  const wetAt = (x, z) => moistureAt(x, z) > 0.78 || water.some((w) => (x - w.x) ** 2 + (z - w.z) ** 2 < 45 * 45);
+  const cellP = (CELL * CELL) / 56.25;
+  const add = (type, x, z, sr, rr, tr) => {
+    const [s0, s1] = FLORA[type].scale;
+    out.push({ type, x, z, s: s0 + (s1 - s0) * sr, r: rr * Math.PI * 2, tint: tr });
+  };
   for (let gz = -700; gz <= 700; gz += CELL) {
     for (let gx = -700; gx <= 700; gx += CELL) {
       const x = gx + (rand() - 0.5) * CELL * 0.9;
       const z = gz + (rand() - 0.5) * CELL * 0.9;
       const roll = rand(), pick = rand(), sr = rand(), rr = rand(), tr = rand();
-      const h = heightAt(x, z);
+      const h = height(x, z);
       if (h < 0.3) continue;
       const biome = biomeAt(x, z, h);
-      if (roll > (DENSITY[biome] || 0) * densityMul) continue;
-      if (landmarks.some((l) => Math.hypot(x - l.x, z - l.z) <= l.clear)) continue;
-      const gxs = (heightAt(x + 2, z) - heightAt(x - 2, z)) / 4;
-      const gzs = (heightAt(x, z + 2) - heightAt(x, z - 2)) / 4;
-      const steep = Math.hypot(gxs, gzs) > MAX_SLOPE;
-      const coast = regionAt(x, z).dc > -45 && h < 8;
-      let total = 0;
-      const options = [];
-      for (const [type, f] of Object.entries(FLORA)) {
-        let w = f.biomes[biome] || 0;
-        if (!w) continue;
-        if (steep && type !== 'rocher') continue;
-        if (f.coastal && coast) w *= 12;
-        total += w;
-        options.push([type, w]);
-      }
-      if (!total) continue;
-      let acc = pick * total, type = options[options.length - 1][0];
-      for (const [t, w] of options) { acc -= w; if (acc <= 0) { type = t; break; } }
-      const [s0, s1] = FLORA[type].scale;
-      out.push({ type, x, z, s: s0 + (s1 - s0) * sr, r: rr * Math.PI * 2, tint: tr });
-      // Understory: lush layers of smaller plants under the jungle and forest canopy.
       const under = UNDERSTORY[biome];
-      if (under && !steep) {
-        for (let k = 0; k < 2; k++) {
-          const ux = x + (rand() - 0.5) * CELL, uz = z + (rand() - 0.5) * CELL, ur = rand(), ut = rand(), us = rand(), urot = rand(), utint = rand();
-          if (ur > under.p * densityMul) continue;
-          const uh = heightAt(ux, uz);
-          if (uh < 0.3 || biomeAt(ux, uz, uh) !== biome) continue;
-          const ugx = (heightAt(ux + 2, uz) - heightAt(ux - 2, uz)) / 4, ugz = (heightAt(ux, uz + 2) - heightAt(ux, uz - 2)) / 4;
-          if (Math.hypot(ugx, ugz) > MAX_SLOPE) continue;
-          if (landmarks.some((l) => Math.hypot(ux - l.x, uz - l.z) <= l.clear)) continue;
-          const utype = under.types[Math.floor(ut * under.types.length)];
-          const [a0, a1] = FLORA[utype].scale;
-          out.push({ type: utype, x: ux, z: uz, s: a0 + (a1 - a0) * us, r: urot * Math.PI * 2, tint: utint });
+      let dens = Math.min(0.97, (DENSITY[biome] || 0) * cellP * (MULT[biome] || 1)) * densityMul;
+      if (roll > dens && !under) continue;
+      const wild = biome === 'jungle' || biome === 'foret';
+      const path = wild ? pathAt(x, z) : 1;
+      if (path < PATH) continue;
+      const room = wild && clearingAt(x, z);
+      if (room) dens *= 0.35;
+      if (blocked(x, z)) continue;
+      const sl = slope(x, z), steep = sl > MAX_SLOPE;
+      if (roll <= dens) {
+        const coast = regionAt(x, z).dc > -45 && h < 8;
+        const wet = wetAt(x, z);
+        const options = [];
+        for (const [type, f] of Object.entries(FLORA)) {
+          let w = f.biomes[biome] || 0;
+          if (!w) continue;
+          if (steep && type !== 'rocher') continue;
+          if (room && TALL.has(type) && type !== 'rocher') continue;
+          if (f.log && sl > 0.2) continue;
+          if (f.coastal && coast) w *= 12;
+          if (f.wet && wet) w *= 6;
+          options.push([type, w]);
         }
+        if (options.length) add(pickWeighted(options, pick), x, z, sr, rr, tr);
+      }
+      // Understory: lush layers of smaller plants under the jungle and forest canopy, thickest
+      // along the paths, where they make the labyrinth's walls.
+      if (!under || steep) continue;
+      const p = under.p * densityMul * (path < WALL ? 1.6 : 1) * (room ? 0.6 : 1);
+      for (let k = 0; k < under.tries; k++) {
+        const ux = x + (rand() - 0.5) * CELL, uz = z + (rand() - 0.5) * CELL, ur = rand(), ut = rand(), us = rand(), urot = rand(), utint = rand();
+        if (ur > p) continue;
+        const uh = height(ux, uz);
+        if (uh < 0.3 || biomeAt(ux, uz, uh) !== biome || pathAt(ux, uz) < PATH) continue;
+        if (slope(ux, uz) > MAX_SLOPE || blocked(ux, uz)) continue;
+        const opts = Object.entries(under.types).filter(([t]) => !(room && TALL.has(t))).map(([t, w]) => [t, FLORA[t].wet && wetAt(ux, uz) ? w * 4 : w]);
+        if (opts.length) add(pickWeighted(opts, ut), ux, uz, us, urot, utint);
       }
     }
   }
@@ -74,7 +101,8 @@ export function scatter(seed, densityMul) {
  * height(x, z) gives the ground; it is a scatter item.
  */
 export function plantBase(height, it) {
-  const r = (FLORA[it.type].collide || 0.2) * it.s * 0.8;
+  const f = FLORA[it.type];
+  const r = (f.log || f.collide || 0.2) * it.s * 0.8;
   let y = height(it.x, it.z);
   for (let a = 0; a < 8; a++) y = Math.min(y, height(it.x + Math.cos(a * Math.PI / 4) * r, it.z + Math.sin(a * Math.PI / 4) * r));
   return y - (it.type === 'rocher' ? 0.35 * it.s : 0.1);
@@ -83,8 +111,9 @@ export function plantBase(height, it) {
 // ---- Rendering ---------------------------------------------------------------------------
 import * as THREE from 'three';
 import { U, COMMON_GLSL } from './shading.js';
-import { buildPlantGeometries, SWAY, BLADE_TYPES } from './plants.js';
+import { buildPlantGeometries, SWAY, BLADE_TYPES, HINGED } from './plants.js';
 import { paintCards, paintCarpet, paintBark } from './leafTextures.js';
+import { CROWN } from './canopy.js';
 import { sampleHeight } from './terrain.js';
 
 const VEG_VS = /* glsl */ `
@@ -93,6 +122,11 @@ attribute float aSway;
 attribute float aLeaf;
 attribute vec2 aUV;
 uniform float uSwayAmp;
+#ifdef SNAP
+attribute vec3 aPivot;
+attribute vec4 aAxis;
+vec3 rotAxis(vec3 v, vec3 k, float a) { float c = cos(a), s = sin(a); return v * c + cross(k, v) * s + k * dot(k, v) * (1.0 - c); }
+#endif
 varying vec3 vColor;
 varying vec3 vN;
 varying vec3 vWorld;
@@ -100,19 +134,30 @@ varying float vLeaf;
 varying vec3 vLocal;
 varying vec3 vLN;
 varying vec2 vUV;
+varying vec3 vOrigin;
 void main() {
   mat4 m = modelMatrix * instanceMatrix;
   vec3 origin = (m * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-  vec4 wp = m * vec4(position, 1.0);
+  vec3 pos = position, nrm = normal;
+#ifdef SNAP
+  if (aAxis.w != 0.0) {
+    // The trap shuts as the explorer comes near, and opens again once they have gone.
+    float shut = smoothstep(3.2, 1.4, distance(origin.xz, uPlayer.xz));
+    float a = aAxis.w * shut;
+    pos = aPivot + rotAxis(position - aPivot, aAxis.xyz, a);
+    nrm = rotAxis(normal, aAxis.xyz, a);
+  }
+#endif
+  vec4 wp = m * vec4(pos, 1.0);
   float ph = origin.x * 0.13 + origin.z * 0.17;
   float gust = 0.65 + 0.35 * sin(uTime * 0.45 + origin.x * 0.012 + origin.z * 0.008);
   float sw = aSway * uSwayAmp * gust;
   vec2 wd = normalize(uWind);
   float main = sin(uTime * 1.5 + ph) * 0.7 + 0.3;
-  float flutter = sin(uTime * 4.3 + ph * 3.0 + position.x * 2.0) * aLeaf * 0.25;
+  float flutter = sin(uTime * 4.3 + ph * 3.0 + pos.x * 2.0) * aLeaf * 0.25;
   wp.xz += wd * sw * (main + flutter);
   wp.y += sw * flutter * 0.3;
-  vN = normalize(mat3(m) * normal);
+  vN = normalize(mat3(m) * nrm);
   vColor = color;
   #ifdef USE_INSTANCING_COLOR
   vColor *= instanceColor;
@@ -120,9 +165,10 @@ void main() {
   vWorld = wp.xyz;
   vLeaf = aLeaf;
   // Local position, offset per plant so neighbours of one species don't share the same pattern.
-  vLocal = position + vec3(origin.x, 0.0, origin.z) * 0.137;
+  vLocal = pos + vec3(origin.x, 0.0, origin.z) * 0.137;
   vUV = aUV;
-  vLN = normal;
+  vLN = nrm;
+  vOrigin = origin;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }`;
 
@@ -145,6 +191,7 @@ varying float vLeaf;
 varying vec3 vLocal;
 varying vec3 vLN;
 varying vec2 vUV;
+varying vec3 vOrigin;
 float hash13(vec3 p) {
   p = fract(p * 0.1031);
   p += dot(p, p.zyx + 31.32);
@@ -156,12 +203,14 @@ float vnoise3(vec3 p) {
   return mix(mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), u.x), mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), u.x), u.y),
              mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), u.x), mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), u.x), u.y), u.z);
 }
+float bayer2(vec2 a) { a = floor(a); return fract(dot(a, vec2(0.5, a.y * 0.75))); }
+float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
 // toonLight with the light band shifted, so leaf clusters catch the sun in patches.
-vec3 vegLight(vec3 albedo, vec3 n, float occl, float shift) {
+vec3 vegLight(vec3 albedo, vec3 n, float occl, float shift, float sunK, float ambK) {
   float ndl = dot(n, uLightDir) + shift;
   float d = smoothstep(-0.08, 0.22, ndl) * 0.62 + smoothstep(0.35, 0.65, ndl) * 0.38;
   vec3 hemi = mix(uAmbient * 0.5, uAmbient * 0.78 + uSkyTop * 0.1, n.y * 0.5 + 0.5);
-  return albedo * (hemi * occl + uSunColor * d * mix(0.75, 1.0, occl));
+  return albedo * (hemi * occl * ambK + uSunColor * d * mix(0.75, 1.0, occl) * sunK);
 }
 // Bark: light plates, dark furrows, pale lichen, and moss on the surfaces that face the sky.
 vec3 barkPaint(vec3 albedo, vec4 b, vec3 n, float near, out float occl) {
@@ -172,11 +221,21 @@ vec3 barkPaint(vec3 albedo, vec4 b, vec3 n, float near, out float occl) {
   return mix(albedo, vec3(0.3, 0.42, 0.16) * (0.8 + 0.4 * b.r), moss * 0.55 * near);
 }
 void main() {
+  // What stands between the camera and the explorer dissolves in a fine dither, so they are never
+  // lost in the jungle; so does a leaf brushing the lens.
+  vec3 rel = vWorld - cameraPosition;
+  vec3 toP = uPlayer + vec3(0.0, 0.9, 0.0) - cameraPosition;
+  float L = max(length(toP), 1e-3);
+  float along = dot(rel, toP) / L;
+  float perp = length(rel - toP * (along / L));
+  float hide = step(0.3, along) * (1.0 - smoothstep(L - 1.3, L - 0.5, along)) * (1.0 - smoothstep(0.6, 1.5, perp)) * step(L, 30.0);
+  hide = max(hide, 1.0 - smoothstep(0.6, 1.5, length(rel)));
+  if (hide * 0.88 > bayer4(gl_FragCoord.xy) + 0.001) discard;
   vec3 n = normalize(vN);
   float kindU = vUV.x;
-  float dist = length(vWorld - cameraPosition);
+  float dist = length(rel);
   vec3 albedo = vColor;
-  float shift = 0.0, occl = 1.0;
+  float shift = 0.0, occl = 1.0, glow = 0.0;
 #ifdef CARDS
   // A painted leaf spray from the atlas (2×2 cells). Its coverage is kept up in the smaller
   // mipmaps, then the leaves thin out toward the distance where the tree swaps to its far model.
@@ -226,6 +285,9 @@ void main() {
     albedo = mix(albedo, albedo * vec3(1.18, 1.16, 0.95), smoothstep(0.06, 0.0, aw) * 0.7);
     albedo *= 0.88 + 0.12 * smoothstep(0.0, 0.3, s);
     occl = 0.9 + 0.1 * s;
+  } else if (kindU < -5.5) {
+    // Glowing caps: a soft light of their own, bright at night.
+    glow = 1.0;
   } else if (kindU < -3.5) {
     // Bark wrapped around a trunk or branch: twice around, along its length.
     vec4 b = texture2D(uBark, vec2((-4.0 - kindU) * 2.0, vUV.y));
@@ -262,12 +324,16 @@ void main() {
   }
 #endif
   vec3 V = normalize(cameraPosition - vWorld);
-  vec3 col = vegLight(albedo, n, occl, shift);
+  // Under the canopy the light is dim and flecked; the crowns up in the sun are not.
+  float cover = canopyAt(vOrigin.xz) * (1.0 - smoothstep(7.0, 17.0, vWorld.y - vOrigin.y));
+  float sun = leafSun(vWorld, cover);
+  vec3 col = vegLight(albedo, n, occl, shift, sun, leafSky(cover));
   float back = pow(max(dot(-V, uLightDir), 0.0), 3.0);
-  col += albedo * uSunColor * back * vLeaf * 0.55;
+  col += albedo * uSunColor * back * vLeaf * 0.55 * sun;
   float rim = pow(1.0 - max(dot(n, V), 0.0), 3.0);
   col += uSunColor * rim * 0.12 * vLeaf;
-  gl_FragColor = vec4(applyFog(col, dist), 1.0);
+  col = mix(col, albedo * (0.45 + 1.4 * uNight), glow * (0.3 + 0.65 * uNight));
+  gl_FragColor = vec4(applyFog(col, dist * (1.0 - 0.6 * glow * uNight)), 1.0);
 }`;
 
 // Textures are painted once, on first use, and shared by all species.
@@ -289,13 +355,15 @@ function vegTextures() {
   return TEX;
 }
 
-/** mode: 'plain', 'blades' (cut-out leaf blades) or 'cards' (leaf sprays). */
-function vegMaterial(swayAmp, mode, tex) {
+/** mode: 'plain', 'blades' (cut-out leaf blades) or 'cards' (leaf sprays); hinged: leaves that move (SNAP). */
+function vegMaterial(swayAmp, mode, tex, hinged = false) {
   const uniforms = { ...U, uSwayAmp: { value: swayAmp }, uCarpet: { value: tex.carpet }, uBark: { value: tex.bark } };
   if (mode === 'cards') Object.assign(uniforms, { uCards: { value: tex.cards }, uCardFade: { value: new THREE.Vector2(60, 100) } });
+  const defines = mode === 'blades' ? { BLADES: '' } : mode === 'cards' ? { CARDS: '' } : {};
+  if (hinged) defines.SNAP = '';
   return new THREE.ShaderMaterial({
     uniforms,
-    defines: mode === 'blades' ? { BLADES: '' } : mode === 'cards' ? { CARDS: '' } : {},
+    defines,
     vertexShader: VEG_VS,
     fragmentShader: VEG_FS,
     vertexColors: true,
@@ -303,32 +371,83 @@ function vegMaterial(swayAmp, mode, tex) {
   });
 }
 
+// The island is cut into 48 m chunks; each refresh keeps the chunks in front of the camera (with a
+// margin for turning), nearest first so the GPU can skip what nearer trees hide, and thins the far
+// models out with distance (the ones kept grow a little to fill in).
+const CHUNK = 48, CH_N = 34, CH_OFF = 17;
+const chunkOf = (x, z) => (Math.floor(z / CHUNK) + CH_OFF) * CH_N + Math.floor(x / CHUNK) + CH_OFF;
+
+/**
+ * Which chunks to draw from a camera, nearest first. chunks: [{x, z, y, h}] (centre, mean height,
+ * height span); frustum: THREE.Frustum or null; maxD: farthest draw distance.
+ */
+export function visibleChunks(chunks, cx, cy, cz, frustum, maxD, sphere = new THREE.Sphere()) {
+  const out = [];
+  const R = CHUNK * 0.7072;
+  for (let i = 0; i < chunks.length; i++) {
+    const c = chunks[i];
+    const d = Math.hypot(c.x - cx, c.z - cz);
+    if (d - R > maxD) continue;
+    if (frustum && d > CHUNK * 1.2) {
+      sphere.center.set(c.x, c.y, c.z);
+      sphere.radius = Math.hypot(R + 7, c.h * 0.5 + 12) + d * 0.32;
+      if (!frustum.intersectsSphere(sphere)) continue;
+    }
+    out.push({ i, d });
+  }
+  return out.sort((a, b) => a.d - b.d);
+}
+
 /** Instanced plants with near (detailed) / far (light) versions refreshed as the camera moves. */
 export function createVegetation(items, hf, quality) {
   const group = new THREE.Group();
   const geos = buildPlantGeometries();
   const tex = vegTextures();
+  const typeNames = Object.keys(geos);
   const types = {};
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(), tr = new THREE.Vector3();
-  for (const type of Object.keys(geos)) types[type] = { list: [] };
-  for (const it of items) types[it.type].list.push(it);
-  for (const [type, T] of Object.entries(types)) {
+  // Chunks with at least one plant, each holding per-type ranges into the type's arrays.
+  const chunkIdx = new Map(), chunks = [];
+  const keyOf = items.map((it) => chunkOf(it.x, it.z));
+  for (const k of keyOf) if (!chunkIdx.has(k)) chunkIdx.set(k, -1);
+  [...chunkIdx.keys()].sort((a, b) => a - b).forEach((k, i) => {
+    chunkIdx.set(k, i);
+    const cx = ((k % CH_N) - CH_OFF + 0.5) * CHUNK, cz = (Math.floor(k / CH_N) - CH_OFF + 0.5) * CHUNK;
+    chunks.push({ x: cx, z: cz, y: 0, h: 0, lo: Infinity, hi: -Infinity, start: new Int32Array(typeNames.length), end: new Int32Array(typeNames.length) });
+  });
+  for (const type of typeNames) types[type] = { list: [], chunk: [] };
+  items.forEach((it, i) => { const T = types[it.type]; T.list.push(it); T.chunk.push(chunkIdx.get(keyOf[i])); });
+  const ground = (x, z) => sampleHeight(hf, x, z);
+  typeNames.forEach((type, ti) => {
+    const T = types[type];
+    // Sort the type's plants by chunk so each chunk is one contiguous range.
+    const order = T.list.map((_, i) => i).sort((a, b) => T.chunk[a] - T.chunk[b] || a - b);
+    T.list = order.map((i) => T.list[i]);
+    T.chunk = order.map((i) => T.chunk[i]);
     const n = T.list.length;
     T.mat = new Float32Array(n * 16);
     T.col = new Float32Array(n * 3);
     T.xz = new Float32Array(n * 2);
+    T.rank = new Float32Array(n);
     T.list.forEach((it, i) => {
-      tr.set(it.x, plantBase((x, z) => sampleHeight(hf, x, z), it), it.z);
+      const y = plantBase(ground, it);
+      tr.set(it.x, y, it.z);
       q.setFromAxisAngle(up, it.r);
       sc.setScalar(it.s);
       m4.compose(tr, q, sc).toArray(T.mat, i * 16);
       const k = 0.88 + it.tint * 0.24;
       let c = [k * (1.02 - it.tint * 0.05), k, k * (0.96 + it.tint * 0.06)];
-      if (type === 'rocher' && sampleHeight(hf, it.x, it.z) > 100) c = [0.52, 0.48, 0.48];
+      if (type === 'rocher' && ground(it.x, it.z) > 100) c = [0.52, 0.48, 0.48];
       T.col.set(c, i * 3);
       T.xz[i * 2] = it.x; T.xz[i * 2 + 1] = it.z;
+      // Which far plants go first when thinning: a fixed random rank per plant.
+      T.rank[i] = ((Math.sin(it.x * 12.9898 + it.z * 78.233) * 43758.5453) % 1 + 1) % 1;
+      const ch = chunks[T.chunk[i]];
+      if (i === 0 || T.chunk[i] !== T.chunk[i - 1]) ch.start[ti] = i;
+      ch.end[ti] = i + 1;
+      ch.lo = Math.min(ch.lo, y); ch.hi = Math.max(ch.hi, y);
     });
-    const mat = vegMaterial(SWAY[type], BLADE_TYPES.has(type) ? 'blades' : 'plain', tex);
+    const mat = vegMaterial(SWAY[type], BLADE_TYPES.has(type) ? 'blades' : 'plain', tex, HINGED.has(type));
     const mk = (geo, material = mat) => {
       if (!geo || !n) return null;
       const mesh = new THREE.InstancedMesh(geo, material, n);
@@ -342,6 +461,9 @@ export function createVegetation(items, hf, quality) {
     };
     T.hi = mk(geos[type].hi);
     T.lo = mk(geos[type].lo);
+    T.triHi = geos[type].hi.attributes.position.count / 3;
+    T.triLo = geos[type].lo ? geos[type].lo.attributes.position.count / 3 : 0;
+    T.triCards = geos[type].cards ? geos[type].cards.attributes.position.count / 3 : 0;
     // Leaf cards follow the near model: same instances, drawn after the opaque plants.
     if (geos[type].cards && T.hi) {
       T.cards = mk(geos[type].cards, vegMaterial(SWAY[type], 'cards', tex));
@@ -349,51 +471,112 @@ export function createVegetation(items, hf, quality) {
       T.cards.instanceColor = T.hi.instanceColor;
       T.cards.renderOrder = 1;
     }
-  }
+  });
+  for (const c of chunks) { if (c.lo === Infinity) { c.lo = c.hi = 0; } c.y = (c.lo + c.hi) / 2 + 8; c.h = c.hi - c.lo + 16; }
+  let maxCull = 0;
+  for (const type of typeNames) maxCull = Math.max(maxCull, FLORA[type].cull);
 
-  let lodMul = quality.lodMul || 1, lastX = 1e9, lastZ = 1e9, timer = 0;
+  let lodMul = quality.lodMul || 1, timer = 0;
+  const last = { x: 1e9, y: 0, z: 1e9, dir: new THREE.Vector3() };
+  const frustum = new THREE.Frustum(), pm = new THREE.Matrix4(), dir = new THREE.Vector3();
+  const stats = { instances: 0, tris: 0, chunks: 0, refreshes: 0 };
   // Leaves on the cards thin out over the last stretch before the far model takes over.
   function setCardFade() {
     for (const [type, T] of Object.entries(types)) if (T.cards) T.cards.material.uniforms.uCardFade.value.set(FLORA[type].hi * lodMul * 0.6, FLORA[type].hi * lodMul * 0.97);
   }
   setCardFade();
-  function refresh(cx, cz) {
-    for (const [type, T] of Object.entries(types)) {
-      if (!T.hi) continue;
-      const hiD = FLORA[type].hi * lodMul, cull = FLORA[type].cull * (type === 'herbes' ? lodMul : 1);
-      const hi2 = hiD * hiD, cull2 = cull * cull;
+  const upload = (mesh, count) => {
+    for (const a of [mesh.instanceMatrix, mesh.instanceColor]) {
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, Math.max(1, count) * a.itemSize);
+      a.needsUpdate = true;
+    }
+  };
+  // Plants left and right of the view are skipped one by one (the chunks only roughly): a wedge
+  // around the camera's heading, its field of view plus a margin for turning, widened by each
+  // plant's own size. Not when the camera looks steeply down.
+  const wedge = { on: false, nLx: 0, nLz: 0, nRx: 0, nRz: 0 };
+  function setWedge(camera, d) {
+    const h = Math.hypot(d.x, d.z);
+    wedge.on = !!camera && Math.abs(d.y) < 0.5 && h > 1e-3;
+    if (!wedge.on) return;
+    const hfov = 2 * Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect);
+    const th = hfov / 2 + (22 * Math.PI) / 180;
+    if (th >= Math.PI / 2) { wedge.on = false; return; }
+    const phi = Math.atan2(d.z, d.x);
+    wedge.nRx = -Math.sin(phi - th); wedge.nRz = Math.cos(phi - th);
+    wedge.nLx = Math.sin(phi + th); wedge.nLz = -Math.cos(phi + th);
+  }
+  function refresh(cx, cy, cz, useFrustum) {
+    const vis = visibleChunks(chunks, cx, cy, cz, useFrustum ? frustum : null, maxCull * Math.max(1, lodMul));
+    stats.instances = 0; stats.tris = 0; stats.chunks = vis.length; stats.refreshes++;
+    stats.byType = {};
+    typeNames.forEach((type, ti) => {
+      const T = types[type];
+      if (!T.hi) return;
+      const f = FLORA[type];
+      const hiD = f.hi * lodMul, cull = f.cull * (type === 'herbes' || !T.lo ? lodMul : Math.max(1, lodMul));
+      const hi2 = hiD * hiD, cull2 = cull * cull, thin = (f.thin || 1e9) * lodMul, thin2 = thin * thin;
       let nh = 0, nl = 0;
+      const W = wedge.on, R = (CROWN[type] || 1.5) * 1.4 + 2.5;
       const hm = T.hi.instanceMatrix.array, hc = T.hi.instanceColor.array;
       const lm = T.lo ? T.lo.instanceMatrix.array : null, lc = T.lo ? T.lo.instanceColor.array : null;
-      for (let i = 0; i < T.list.length; i++) {
-        const dx = T.xz[i * 2] - cx, dz = T.xz[i * 2 + 1] - cz, d2 = dx * dx + dz * dz;
-        if (d2 > cull2) continue;
-        if (d2 < hi2 || !lm) {
-          if (d2 >= hi2) continue;
-          hm.set(T.mat.subarray(i * 16, i * 16 + 16), nh * 16);
-          hc.set(T.col.subarray(i * 3, i * 3 + 3), nh * 3);
-          nh++;
-        } else {
-          lm.set(T.mat.subarray(i * 16, i * 16 + 16), nl * 16);
-          lc.set(T.col.subarray(i * 3, i * 3 + 3), nl * 3);
-          nl++;
+      for (const v of vis) {
+        const c = chunks[v.i];
+        if (v.d - CHUNK * 0.71 > cull) continue;
+        for (let i = c.start[ti], e = c.end[ti]; i < e; i++) {
+          const dx = T.xz[i * 2] - cx, dz = T.xz[i * 2 + 1] - cz, d2 = dx * dx + dz * dz;
+          if (d2 > cull2) continue;
+          if (W && (dx * wedge.nLx + dz * wedge.nLz < -R || dx * wedge.nRx + dz * wedge.nRz < -R)) continue;
+          if (d2 < hi2) {
+            hm.set(T.mat.subarray(i * 16, i * 16 + 16), nh * 16);
+            hc.set(T.col.subarray(i * 3, i * 3 + 3), nh * 3);
+            nh++;
+          } else if (lm) {
+            let k = 1;
+            if (d2 > thin2) {
+              const keep = thin2 / d2;
+              if (T.rank[i] > keep) continue;
+              k = Math.min(1.35, 1 / Math.sqrt(keep));
+            }
+            const o = nl * 16;
+            lm.set(T.mat.subarray(i * 16, i * 16 + 16), o);
+            if (k !== 1) for (const j of [0, 1, 2, 4, 5, 6, 8, 9, 10]) lm[o + j] *= k;
+            lc.set(T.col.subarray(i * 3, i * 3 + 3), nl * 3);
+            nl++;
+          }
         }
       }
-      T.hi.count = nh; T.hi.instanceMatrix.needsUpdate = true; T.hi.instanceColor.needsUpdate = true;
+      T.hi.count = nh; upload(T.hi, nh);
       if (T.cards) T.cards.count = nh;
-      if (T.lo) { T.lo.count = nl; T.lo.instanceMatrix.needsUpdate = true; T.lo.instanceColor.needsUpdate = true; }
-    }
+      if (T.lo) { T.lo.count = nl; upload(T.lo, nl); }
+      stats.instances += nh + nl;
+      stats.tris += nh * (T.triHi + T.triCards) + nl * T.triLo;
+      stats.byType[type] = [nh, nl, Math.round((nh * (T.triHi + T.triCards) + nl * T.triLo) / 1000)];
+    });
   }
 
   return {
     group,
-    setQuality(qq) { lodMul = qq.lodMul || 1; lastX = 1e9; setCardFade(); },
-    update(dt, camPos) {
+    stats,
+    setQuality(qq) { lodMul = qq.lodMul || 1; last.x = 1e9; setCardFade(); },
+    /** camera: a THREE camera (its frustum culls the chunks), or a position (no culling). */
+    update(dt, camera) {
+      const isCam = !!camera.isCamera, p = isCam ? camera.position : camera;
       timer += dt;
-      const moved = Math.hypot(camPos.x - lastX, camPos.z - lastZ);
-      if (moved > 8 || (timer > 1 && moved > 1)) {
-        refresh(camPos.x, camPos.z);
-        lastX = camPos.x; lastZ = camPos.z; timer = 0;
+      if (isCam) camera.getWorldDirection(dir); else dir.set(0, 0, 0);
+      const moved = Math.hypot(p.x - last.x, p.y - last.y, p.z - last.z);
+      const turned = dir.distanceTo(last.dir);
+      // Refresh when the camera has moved or turned enough (at once if it turns fast), or each second.
+      if (moved > 6 || turned > 0.2 || (timer > 0.12 && (moved > 1.5 || turned > 0.08)) || (timer > 1 && (moved > 0.2 || turned > 0.02))) {
+        if (isCam) {
+          camera.updateMatrixWorld();
+          pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+          frustum.setFromProjectionMatrix(pm);
+        }
+        setWedge(isCam ? camera : null, dir);
+        refresh(p.x, p.y, p.z, isCam);
+        last.x = p.x; last.y = p.y; last.z = p.z; last.dir.copy(dir); timer = 0;
       }
     },
   };
@@ -412,6 +595,7 @@ attribute float aTip;
 varying vec3 vColor;
 varying vec3 vWorld;
 varying vec3 vN;
+varying float vCover;
 void main() {
   vec2 off = vec2(instanceMatrix[3][0], instanceMatrix[3][2]);
   vec2 wpos = uCenter + mod(off - uCenter + uR, 2.0 * uR) - uR;
@@ -421,7 +605,9 @@ void main() {
   float hv = fract(sin(dot(off, vec2(12.9898, 78.233))) * 43758.5453);
   float dist = length(wpos - cameraPosition.xz);
   float fade = 1.0 - smoothstep(uR * 0.55, uR * 0.95, dist);
-  float s = step(hv, mk.r) * fade * step(0.35, h);
+  vCover = canopyAt(wpos);
+  // Under a closed canopy only a few tufts grow.
+  float s = step(hv, mk.r * (1.0 - 0.6 * vCover)) * fade * step(0.35, h);
   float tall = mix(0.75, 1.05, mk.g) * (0.75 + 0.5 * fract(hv * 13.7));
   vec3 lp = mat3(instanceMatrix) * position;
   lp.xz *= s;
@@ -444,10 +630,12 @@ ${COMMON_GLSL}
 varying vec3 vColor;
 varying vec3 vWorld;
 varying vec3 vN;
+varying float vCover;
 void main() {
   vec3 V = normalize(cameraPosition - vWorld);
-  vec3 col = toonLight(vColor, normalize(vN), 1.0);
-  col += vColor * uSunColor * pow(max(dot(-V, uLightDir), 0.0), 3.0) * 0.4;
+  float sun = leafSun(vWorld, vCover);
+  vec3 col = toonLightK(vColor, normalize(vN), 1.0, sun, leafSky(vCover));
+  col += vColor * uSunColor * pow(max(dot(-V, uLightDir), 0.0), 3.0) * 0.4 * sun;
   gl_FragColor = vec4(applyFog(col, length(vWorld - cameraPosition)), 1.0);
 }`;
 

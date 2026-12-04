@@ -1,4 +1,5 @@
-// Solid circles (tree trunks, rocks, bushes, landmark pieces) in an 8 m spatial hash.
+// Solid circles (tree trunks, rocks, bushes, landmark pieces) in an 8 m spatial hash. A fallen
+// trunk is a row of circles along its length.
 import { FLORA } from './flora.js';
 
 const CELL = 8;
@@ -17,8 +18,16 @@ export function buildColliders(items) {
     }
   };
   for (const it of items) {
-    const r = FLORA[it.type] && FLORA[it.type].collide;
-    if (r) add({ x: it.x, z: it.z, r: r * it.s });
+    const f = FLORA[it.type], r = f && f.collide;
+    if (!r) continue;
+    if (f.log) {
+      // The log lies along its local x axis, turned by r around the vertical (as the model is).
+      const L = f.log * it.s, n = Math.max(2, Math.round(L / (r * it.s)) + 1), cx = Math.cos(it.r), cz = -Math.sin(it.r);
+      for (let k = 0; k < n; k++) {
+        const u = -L + (2 * L * k) / (n - 1);
+        add({ x: it.x + cx * u, z: it.z + cz * u, r: r * it.s });
+      }
+    } else add({ x: it.x, z: it.z, r: r * it.s });
   }
   const EMPTY = [];
   return {

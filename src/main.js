@@ -14,6 +14,7 @@ import { createInput } from './input.js';
 import { scatter, createVegetation, createGrass, makeGrassMask } from './world/vegetation.js';
 import { createQualityMonitor } from './game/quality.js';
 import { buildColliders } from './world/colliders.js';
+import { createCanopyMap } from './world/canopy.js';
 import { createMinimap, FOG_RES } from './ui/minimap.js';
 import { createFauna } from './fauna/index.js';
 import { createLandmarks, LANDMARKS } from './world/landmarks.js';
@@ -55,8 +56,10 @@ async function init() {
   const ocean = createOcean(hf, heightTex, quality.oceanRes);
   scene.add(ocean.mesh);
   await setLoad('Les forêts poussent…', 0.6);
-  const items = scatter(SEED, quality.densityMul);
+  const items = scatter(SEED, quality.densityMul, (x, z) => sampleHeight(hf, x, z));
   const vegetation = createVegetation(items, hf, quality);
+  const canopy = createCanopyMap(items);
+  U.uCanopy.value = canopy.tex;
   const colliders = buildColliders(items);
   scene.add(vegetation.group);
   await setLoad('Les herbes ondulent…', 0.85);
@@ -258,6 +261,7 @@ async function init() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { last = performance.now(); monitor.reset(); } });
 
   const free = { on: false, track: null, pos: new THREE.Vector3(), look: new THREE.Vector3() };
+  let haze = 0;
   let last = performance.now(), t = 0, hintTimer = 0, fpsAcc = 0, fpsN = 0, miniT = 1, revealT = 1, discT = 0, saveT = 0;
 
   function frame(now) {
@@ -356,7 +360,11 @@ async function init() {
 
     sky.update(s, camera.position, t);
     ocean.update(camera.position);
-    vegetation.update(dt, camera.position);
+    vegetation.update(dt, camera);
+    // Jungle mist: it gathers while the explorer walks under the trees and lifts in the open.
+    const hz = sound.biome === 'jungle' ? 1 : sound.biome === 'foret' ? 0.55 : 0;
+    haze += (hz - haze) * Math.min(1, dt * 0.4);
+    U.uHaze.value.set(U.uFogColor.value.r * 0.72 + 0.03, U.uFogColor.value.g * 0.9 + 0.05, U.uFogColor.value.b * 0.62, haze * 0.3);
     grass.update(camera.position, follow.yaw);
     renderer.render(scene, camera);
     requestAnimationFrame(frame);
@@ -369,7 +377,7 @@ async function init() {
 
   window.__ile = {
     ready: true,
-    hf, day, player, follow, monitor, minimap, colliders, view, setMap, fauna, landmarks, disc, journal, toasts, save, model, traces, input, audio,
+    hf, day, player, follow, monitor, minimap, colliders, view, setMap, fauna, landmarks, disc, journal, toasts, save, model, traces, input, audio, vegetation, items, renderer, canopy,
     applyQuality,
     setView(v) {
       free.track = v.track ? { id: v.track, off: v.off || [6, 2.5, 6] } : null;

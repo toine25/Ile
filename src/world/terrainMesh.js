@@ -79,7 +79,10 @@ void main() {
   float n = vnoise(vWorld.xz * 0.22) * 0.55 + vnoise(vWorld.xz * 1.1) * 0.45;
   col *= 0.9 + 0.17 * n;
   vec3 nrm = normalize(vNormal);
-  vec3 lit = toonLight(col, nrm, vOcc);
+  float cover = vWorld.y > 0.3 ? canopyAt(vWorld.xz) : 0.0;
+  // The forest floor under a closed canopy: darker, mossier, with leaf litter.
+  col = mix(col, col * vec3(0.78, 0.8, 0.62) + vec3(0.04, 0.03, 0.0), cover * 0.6);
+  vec3 lit = toonLightK(col, nrm, vOcc, leafSun(vWorld, cover), leafSky(cover));
   if (vWorld.y < 0.0) {
     float depth = -vWorld.y;
     float c = caustic(vWorld.xz * 0.16, uTime * 1.2) + 0.6 * caustic(vWorld.xz * 0.31 + 3.0, uTime * 1.6);

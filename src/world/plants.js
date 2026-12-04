@@ -4,6 +4,7 @@
 // 1 tips), aLeaf (0 wood, 1 leaf) and aUV, which tells the shader what surface it paints:
 //   x = -1 : canopy foliage (aLeaf 1, painted with a carpet of leaves) or plain wood (aLeaf 0);
 //   x = -2 : stone;  x = -3 : smooth surface (palm trunk, stems, fruit, petals);
+//   x = -6 : glowing surface (mushroom caps: they light up at night);
 //   x in [-5, -4] : bark wrapped around a tube, x = -4 - u (u = 0…1 around), y = along, in tiles;
 //   x in [0, 8) : a leaf blade, x = kind + s (s = 0 at the stalk → 1 at the tip), y = −1…1 across;
 //   x ≥ 8 : a leaf card, x = CARD + 2 × cell + u, y = v (0 where the spray's twig starts).
@@ -11,15 +12,18 @@ import * as THREE from 'three';
 import { mulberry32 } from './noise.js';
 import { CARD_CELLS } from './leafTextures.js';
 
-export const BLADE = { none: -1, stone: -2, smooth: -3, bark: -4, palm: 0, banana: 2, fern: 4, plain: 6 };
+export const BLADE = { none: -1, stone: -2, smooth: -3, bark: -4, glow: -6, palm: 0, banana: 2, fern: 4, plain: 6 };
 /** Species with leaf blades cut into leaflets or torn (their material discards pixels). */
-export const BLADE_TYPES = new Set(['cocotier', 'bananier', 'fougere']);
+export const BLADE_TYPES = new Set(['cocotier', 'bananier', 'fougere', 'palmier']);
 export const CARD = 8;
 /** Species whose near view carries leaf cards, and which spray of the atlas they use. */
 export const CARD_TYPES = new Map([
   ['feuillu', CARD_CELLS.broad], ['hibiscus', CARD_CELLS.broad], ['acacia', CARD_CELLS.fine],
   ['baobab', CARD_CELLS.fine], ['pin', CARD_CELLS.needle], ['fromager', CARD_CELLS.tropical],
+  ['figuier', CARD_CELLS.tropical], ['buisson', CARD_CELLS.broad],
 ]);
+/** Species whose leaves move by themselves (their material bends them around hinges). */
+export const HINGED = new Set(['dionee']);
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
@@ -28,11 +32,23 @@ const SMOOTH = [BLADE.smooth, 0];
 
 /** Accumulates triangles with per-vertex colour, sway, leaf and blade values. */
 class Builder {
-  constructor() { this.p = []; this.n = []; this.c = []; this.s = []; this.l = []; this.u = []; }
+  constructor() { this.p = []; this.n = []; this.c = []; this.s = []; this.l = []; this.u = []; this.hp = null; this.ha = null; this.h = null; }
+  /**
+   * Triangles added from now on turn around a hinge (pivot, unit axis) by up to `angle` radians
+   * when the explorer comes close (see the SNAP shader); hinge(null) stops.
+   */
+  hinge(pivot, axis, angle) {
+    if (!this.hp) { this.hp = new Array(this.p.length).fill(0); this.ha = new Array((this.p.length / 3) * 4).fill(0); }
+    this.h = pivot ? [pivot.x, pivot.y, pivot.z, axis.x, axis.y, axis.z, angle] : null;
+  }
   tri(a, b, c, na, nb, nc, ca, cb, cc, sa, sb, sc, leaf, ua = NONE, ub = ua, uc = ua) {
     for (const [v, nn, col, sw, uv] of [[a, na, ca, sa, ua], [b, nb, cb, sb, ub], [c, nc, cc, sc, uc]]) {
       this.p.push(v.x, v.y, v.z); this.n.push(nn.x, nn.y, nn.z); this.c.push(col[0], col[1], col[2]); this.s.push(sw); this.l.push(leaf);
       this.u.push(uv[0], uv[1]);
+      if (this.hp) {
+        const h = this.h || [0, 0, 0, 0, 1, 0, 0];
+        this.hp.push(h[0], h[1], h[2]); this.ha.push(h[3], h[4], h[5], h[6]);
+      }
     }
   }
   /** Add a THREE geometry (already transformed) with colour/sway functions of position; uv is a pair or fn(i). */
@@ -61,6 +77,10 @@ class Builder {
     g.setAttribute('aSway', new THREE.Float32BufferAttribute(this.s, 1));
     g.setAttribute('aLeaf', new THREE.Float32BufferAttribute(this.l, 1));
     g.setAttribute('aUV', new THREE.Float32BufferAttribute(this.u, 2));
+    if (this.hp) {
+      g.setAttribute('aPivot', new THREE.Float32BufferAttribute(this.hp, 3));
+      g.setAttribute('aAxis', new THREE.Float32BufferAttribute(this.ha, 4));
+    }
     g.computeBoundingSphere();
     return g;
   }
@@ -69,6 +89,7 @@ class Builder {
 const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const scl = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
+const smooth01 = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 
 /**
  * Tapered tube along a path; radius r0 → r1 (times rFn(t) if given); colFn(t, ring) gives colour.
@@ -523,6 +544,7 @@ function feuillu(lod, C) {
       const a = k * 1.57 + 0.2;
       tube(B, [V(Math.cos(a) * 0.2, 0.3, Math.sin(a) * 0.2), V(Math.cos(a) * 0.7, -0.05, Math.sin(a) * 0.7)], 0.17, 0.05, 4, wood, () => 0);
     }
+    lianas(B, C, rand, [[0.5, 1.9, 6.3, 0.6], [2.2, 1.7, 6.0, 2.4], [4.1, 1.8, 6.1, 1.2]], sway, CARD_CELLS.broad);
     crown(B, rand, V(0, 7.0, 0), 3.0, { col, top, sy: 0.82, n: 9, rc: 1.35, sway: 0.8, ...withCards(C, 'feuillu', 5, 1.3, 0.55) });
   } else crown(B, rand, V(0, 6.8, 0), 3.0, { col, top, sy: 0.82, n: 5, rc: 1.5, detail: 0, coreDetail: 0, core: 0.8 });
   return B.build();
@@ -554,8 +576,285 @@ function rocher(lod) {
   return B.build();
 }
 
-const BUILDERS = { cocotier, hibiscus, acacia, baobab, herbes, fromager, bananier, fougere, heliconia, pin, feuillu, arbremort, rocher };
-const NO_LO = new Set(['hibiscus', 'herbes', 'heliconia']);
+
+/**
+ * Lianas hanging from a crown: [angle, radius, top y, bottom y] each, a thin wavy vine with a few
+ * leaves (cards from `cell`), swaying with the tree above them.
+ */
+function lianas(B, C, rand, list, sway, cell) {
+  const kL = { c: V(0, 4, 0), R: 6, sy: 1, top: [0.32, 0.56, 0.22], bottom: [0.14, 0.36, 0.15], sway: 0.35, cell };
+  list.forEach(([a, r, y0, y1], k) => {
+    const ca = Math.cos(a), sa = Math.sin(a), start = V(ca * r, y0, sa * r), s0 = sway(start);
+    const pts = curve(7, (t) => V(start.x + ca * 0.4 * t + 0.18 * Math.sin(t * 5 + k), y0 - (y0 - y1) * t - 0.3 * Math.sin(t * Math.PI), start.z + sa * 0.4 * t + 0.18 * Math.cos(t * 4 + k)));
+    tube(B, pts, 0.04, 0.028, 4, () => [0.36, 0.33, 0.22], (P) => s0 + ((y0 - P.y) / y0) * 0.2);
+    if (C) for (const t of [0.35, 0.65, 0.9]) leafCard(C, rand, kL, pts[Math.round(t * 7)], V(ca, 0.3, sa).normalize(), 0.65, 0.3);
+  });
+}
+
+/** A lathe (profile [radius, y] pairs turned around y), placed with a matrix, into B. */
+function lathe(B, prof, seg, m, colFn, swayFn, uv = SMOOTH, leaf = 1) {
+  const g = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), seg);
+  g.applyMatrix4(m);
+  B.geo(g, colFn, swayFn, leaf, null, uv);
+}
+const placeM = (pos, dir, scale = 1) => new THREE.Matrix4().compose(pos, new THREE.Quaternion().setFromUnitVectors(UP, dir.clone().normalize()), new THREE.Vector3(scale, scale, scale));
+/** Painted spots: a value 0…1 that is 1 in irregular blotches over a surface. */
+const spots = (P, f) => clamp01((Math.sin(P.x * f + 1.3) * Math.sin(P.y * f * 0.9 + 0.4) * Math.sin(P.z * f * 1.1 + 2.1) - 0.15) * 4);
+
+// Areca palm: a clump of three slender ringed stems, each with a green crownshaft and arching fronds.
+function palmier(lod) {
+  const B = new Builder(), rand = mulberry32(23);
+  const stems = lod ? [[0, 0, 10.2, 0.04, 9], [0.75, 1.9, 7.8, 0.12, 7], [0.65, 4.2, 5.9, 0.2, 6]] : [[0, 0, 10.2, 0.04, 4]];
+  const kind = lod ? BLADE.palm : BLADE.plain;
+  for (const [off, a, H, lean, fronds] of stems) {
+    const ca = Math.cos(a), sa = Math.sin(a), o = V(ca * off, 0, sa * off);
+    const sway = (P) => Math.pow(Math.max(0, P.y) / 10.5, 1.5);
+    const path = curve(lod ? 6 : 2, (t) => V(o.x + ca * lean * H * t * t, H * t, o.z + sa * lean * H * t * t));
+    tube(B, path, 0.15, 0.1, lod ? 7 : 4, (t, i) => (i % 2 ? [0.6, 0.6, 0.52] : [0.5, 0.5, 0.43]), sway, (t) => 1 + Math.max(0, 0.1 - t) * 3, BLADE.smooth);
+    const top = path[path.length - 1], dir = top.clone().sub(path[path.length - 2]).normalize();
+    const shaft = top.clone().addScaledVector(dir, 1.3);
+    tube(B, [top, shaft], 0.12, 0.1, lod ? 7 : 4, () => [0.38, 0.55, 0.22], sway, null, BLADE.smooth);
+    for (let k = 0; k < fronds; k++) {
+      const fa = (k / fronds) * Math.PI * 2 + rand() * 0.5;
+      const young = k % 3 === 0;
+      const pts = frondPath(shaft, fa, (young ? 2.4 : 3.1) * H / 10 + 0.6, young ? 1.9 : 1.2, young ? 1.2 : 2.3, lod ? 8 : 2);
+      strip(B, pts, (s) => 0.55 * Math.sin(Math.PI * Math.min(1, s * 1.05 + 0.06)) + 0.04,
+        (s) => mix([0.18, 0.44, 0.16], young ? [0.55, 0.74, 0.3] : [0.42, 0.66, 0.24], s), (s) => 0.9 + s * 0.8, 0.32, kind);
+    }
+  }
+  return B.build();
+}
+
+// Strangler fig: a trunk braided from roots that twist around one another, pillar roots dropping
+// from its limbs, a wide dark crown and hanging lianas.
+function figuier(lod, C) {
+  const B = new Builder(), rand = mulberry32(24);
+  const H = 12;
+  const wood = (t) => mix([0.42, 0.38, 0.32], [0.56, 0.51, 0.43], t);
+  const sway = (P) => Math.max(0, P.y / 18) ** 2 * 0.5;
+  tube(B, curve(lod ? 3 : 1, (t) => V(0.15 * Math.sin(t * 3), H * 0.88 * t, 0)), 0.55, 0.38, lod ? 6 : 4, wood, sway);
+  const roots = lod ? 5 : 3;
+  for (let k = 0; k < roots; k++) {
+    const a0 = (k / roots) * Math.PI * 2 + 0.4;
+    tube(B, curve(lod ? 6 : 2, (t) => {
+      const a = a0 + t * 2.4, r = 0.5 * (1 - t * 0.35) + 1.7 * Math.max(0, 0.16 - t) * 6;
+      return V(Math.cos(a) * r, H * 0.86 * t - 0.15, Math.sin(a) * r);
+    }), 0.26, 0.15, lod ? 5 : 3, wood, sway);
+  }
+  const limbs = lod ? 4 : 3;
+  const ends = [];
+  for (let k = 0; k < limbs; k++) {
+    const a = (k / limbs) * Math.PI * 2 + 0.9, ca = Math.cos(a), sa = Math.sin(a);
+    const end = V(ca * 4.4, H + 0.9, sa * 4.4);
+    ends.push([a, end]);
+    tube(B, [V(0, H * 0.72, 0), V(ca * 2.2, H + 0.1, sa * 2.2), end], 0.3, 0.12, lod ? 5 : 3, wood, sway);
+  }
+  const col = [0.15, 0.4, 0.17];
+  if (lod) {
+    // Pillar roots: thin, almost straight, from the limbs down into the ground, wider at the foot.
+    for (const [a, end] of ends) {
+      const ca = Math.cos(a), sa = Math.sin(a), top = V(ca * 3.3, H + 0.4, sa * 3.3), s0 = sway(top);
+      tube(B, curve(5, (t) => V(top.x + 0.12 * Math.sin(t * 7 + a), top.y * (1 - t) - 0.1, top.z + 0.12 * Math.cos(t * 6 + a))), 0.06, 0.1, 4, wood,
+        (P) => s0 * Math.max(0, P.y / top.y), (t) => 1 + Math.max(0, t - 0.85) * 6);
+    }
+    lianas(B, C, rand, [[0.3, 3.0, H + 0.8, 0.5], [2.4, 3.4, H + 0.9, 3.5], [4.3, 2.8, H + 0.7, 1.4]], sway, CARD_CELLS.tropical);
+    crown(B, rand, V(0, H + 1.6, 0), 5.8, { col, top: [0.36, 0.62, 0.26], sy: 0.46, n: 9, rc: 2.2, lowY: -0.1, sway: 0.75, ...withCards(C, 'figuier', 5, 1.9, 0.45) });
+  } else crown(B, rand, V(0, H + 1.5, 0), 5.8, { col, top: [0.32, 0.58, 0.24], sy: 0.46, n: 5, rc: 2.4, lowY: 0, detail: 0, coreDetail: 1 });
+  return B.build();
+}
+
+// Giant bamboo: a grove of tall culms, ringed at each node, arching out, leaves in the upper half.
+function bambou(lod) {
+  const B = new Builder(), rand = mulberry32(25);
+  const n = lod ? 11 : 5;
+  for (let k = 0; k < n; k++) {
+    const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * 0.85, H = 7 + rand() * 3.5;
+    const ca = Math.cos(a), sa = Math.sin(a), o = V(ca * r, 0, sa * r), lean = 0.9 + rand() * 1.4;
+    const sway = (P) => Math.pow(Math.max(0, P.y) / 10, 1.6) * 1.1;
+    const path = curve(lod ? 6 : 2, (t) => V(o.x + ca * lean * t * t, H * t, o.z + sa * lean * t * t));
+    tube(B, path, 0.075, 0.045, lod ? 5 : 3, (t, i) => (i % 2 ? [0.52, 0.62, 0.26] : [0.44, 0.54, 0.22]), sway, (t) => ((t * 6) % 1 < 0.15 ? 1.12 : 1), BLADE.smooth);
+    const sprays = lod ? 3 : 1;
+    for (let j = 0; j < sprays; j++) {
+      const t = lod ? 0.55 + j * 0.18 : 0.8, at = path[Math.min(path.length - 1, Math.round(t * (path.length - 1)))];
+      const blades = 3;
+      for (let b = 0; b < blades; b++) {
+        const ba = a + (b / blades) * Math.PI * 2 + rand(), len = 0.55 + rand() * 0.3;
+        const tip = at.clone().add(V(Math.cos(ba) * len, -0.25 - rand() * 0.2, Math.sin(ba) * len));
+        strip(B, [at, at.clone().lerp(tip, 0.5).add(V(0, 0.06, 0)), tip], (s) => 0.055 * Math.sin(Math.PI * Math.min(1, s * 0.9 + 0.1)),
+          (s) => mix([0.3, 0.5, 0.18], [0.5, 0.7, 0.28], s), () => sway(at) + 0.2, 0.2, BLADE.plain);
+      }
+    }
+  }
+  return B.build();
+}
+
+// A wild bush: a dense round crown of leafy clumps down to the ground, with a few berries.
+function buisson(lod, C) {
+  const B = new Builder(), rand = mulberry32(26);
+  const o = { col: [0.2, 0.44, 0.18], top: [0.42, 0.63, 0.26], sy: 0.72, rc: 0.62, lowY: -0.65, sway: 0.5 };
+  if (lod) {
+    crown(B, rand, V(0, 1.0, 0), 1.35, { ...o, n: 5, ...withCards(C, 'buisson', 3, 0.75, 0.5, { coreCards: 3 }) });
+    for (let k = 0; k < 6; k++) {
+      const a = k * 2.3 + rand(), y = 0.6 + rand() * 0.9, r = 1.15 + rand() * 0.15;
+      blob(B, rand, V(Math.cos(a) * r, y, Math.sin(a) * r), 0.06, 0, k % 2 ? [0.85, 0.2, 0.25] : [0.95, 0.75, 0.3], { sway: () => 0.5 });
+    }
+  } else crown(B, rand, V(0, 0.95, 0), 1.35, { ...o, n: 3, detail: 0, coreDetail: 0, core: 0.85 });
+  return B.build();
+}
+
+// Elephant ears: giant heart-shaped leaves on long stalks.
+function alocasia() {
+  const B = new Builder(), rand = mulberry32(27);
+  const n = 6;
+  for (let k = 0; k < n; k++) {
+    const a = (k / n) * Math.PI * 2 + rand() * 0.5, ca = Math.cos(a), sa = Math.sin(a);
+    const top = V(ca * 0.45, 1.15 + rand() * 0.55, sa * 0.45);
+    const sway = (P) => P.y / 2 * 0.8;
+    tube(B, [V(ca * 0.05, 0, sa * 0.05), V(ca * 0.2, top.y * 0.55, sa * 0.2), top], 0.04, 0.025, 4, () => [0.38, 0.5, 0.2], sway, null, BLADE.smooth);
+    // The blade hangs from the stalk's tip: its lobes reach back past the stalk.
+    const back = top.clone().add(V(-ca * 0.22, 0.05, -sa * 0.22));
+    const pts = curve(6, (s) => V(back.x + ca * 1.2 * s, back.y + 0.12 * s - 0.75 * s * s, back.z + sa * 1.2 * s));
+    strip(B, pts, (s) => 0.58 * Math.sqrt(Math.sin(Math.PI * Math.min(1, 0.1 + s * 0.9))) * (1 - 0.25 * s),
+      (s) => mix([0.1, 0.33, 0.13], [0.22, 0.5, 0.2], s * 0.7 + 0.2), (s) => 0.5 + s * 0.6, 0.18, BLADE.plain);
+  }
+  return B.build();
+}
+
+// A fallen trunk lying along x, covered in moss, with its root plate, broken branches and fungi.
+function tronc(lod) {
+  const B = new Builder(), rand = mulberry32(28);
+  const L = 3.2;
+  const wood = (t) => mix([0.36, 0.3, 0.24], [0.46, 0.39, 0.3], t);
+  tube(B, curve(lod ? 6 : 2, (t) => V(-L + 2 * L * t, 0.4 + 0.06 * Math.sin(t * 5), 0.15 * Math.sin(t * 3))), 0.48, 0.34, lod ? 9 : 5, wood, () => 0);
+  if (lod) {
+    for (let k = 0; k < 7; k++) {
+      const b = (k / 7) * Math.PI * 2 + 0.3;
+      tube(B, [V(-L + 0.1, 0.4, 0), V(-L - 0.35, 0.4 + Math.cos(b) * 0.95, Math.sin(b) * 0.95)], 0.13, 0.03, 4, wood, () => 0);
+    }
+    for (const [x, a, l] of [[-0.8, 0.7, 1.1], [0.9, -0.9, 0.8], [1.9, 0.4, 0.6]]) {
+      tube(B, [V(x, 0.7, 0), V(x + 0.2, 0.7 + Math.cos(a) * l, Math.sin(a) * l)], 0.09, 0.04, 4, wood, () => 0);
+    }
+    // Moss cushions along the top, bracket fungi on the side.
+    for (let k = 0; k < 4; k++) {
+      const x = -2.4 + k * 1.5 + rand() * 0.4;
+      blob(B, rand, V(x, 0.82, 0.1 * Math.sin(x)), 0.36, 1, [0.3, 0.46, 0.17], { sy: 0.35, sx: 1.6, sway: () => 0 });
+    }
+    for (let k = 0; k < 5; k++) {
+      const x = -2.2 + k * 1.05, side = k % 2 ? 1 : -1;
+      blob(B, rand, V(x, 0.45 + rand() * 0.2, side * 0.47), 0.13, 0, k % 3 ? [0.9, 0.72, 0.45] : [0.85, 0.5, 0.25], { sy: 0.3, sway: () => 0 });
+    }
+  }
+  return B.build();
+}
+
+// Glowing mushrooms: a little group of pale caps that light up blue-green at night.
+function champignons() {
+  const B = new Builder(), rand = mulberry32(29);
+  for (let k = 0; k < 7; k++) {
+    const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * 0.45, h = 0.1 + rand() * 0.3, cr = 0.05 + h * 0.3;
+    const o = V(Math.cos(a) * r, 0, Math.sin(a) * r), lean = V(rand() - 0.5, 4, rand() - 0.5).normalize();
+    const top = o.clone().addScaledVector(lean, h);
+    tube(B, [o, top], 0.02 + cr * 0.25, 0.015 + cr * 0.2, 4, () => [0.82, 0.84, 0.74], () => 0, null, BLADE.smooth);
+    const glow = k % 4 === 3 ? [0.6, 0.95, 0.55] : [0.5, 0.88, 0.92];
+    lathe(B, [[0, -0.01], [cr * 0.95, 0], [cr, cr * 0.15], [cr * 0.8, cr * 0.5], [cr * 0.4, cr * 0.72], [0, cr * 0.78]], 6, placeM(top, lean),
+      (P) => mix(glow, scl(glow, 0.55), clamp01((P.y - top.y) / (cr * 0.8))), () => 0, [BLADE.glow, 0], 0);
+  }
+  return B.build();
+}
+
+// Pitcher plant: lance leaves, and on the end of tendrils, cups with a lid that trap insects.
+function nepenthes() {
+  const B = new Builder(), rand = mulberry32(30);
+  const tips = [];
+  for (let k = 0; k < 7; k++) {
+    const a = (k / 7) * Math.PI * 2 + rand() * 0.4;
+    const pts = frondPath(V(0, 0.12, 0), a, 0.85, 0.55, 0.65, 4);
+    strip(B, pts, (s) => 0.11 * Math.sin(Math.PI * Math.min(1, 0.1 + s * 0.95)), (s) => mix([0.2, 0.45, 0.15], [0.45, 0.62, 0.2], s), (s) => 0.4 + s * 0.4, 0.2, BLADE.plain);
+    tips.push(pts[pts.length - 1]);
+  }
+  tips.slice(0, 6).forEach((tip, k) => {
+    const out = V(tip.x, 0, tip.z).normalize();
+    const base = V(tip.x + out.x * 0.15, 0.08 + (k % 3) * 0.12, tip.z + out.z * 0.15);
+    tube(B, [tip, tip.clone().lerp(base, 0.5).add(V(0, -0.15, 0)), base], 0.012, 0.01, 3, () => [0.4, 0.5, 0.18], () => 0.4, null, BLADE.smooth);
+    const sc = 0.85 + rand() * 0.5, tilt = V(out.x * 0.25, 1, out.z * 0.25);
+    const m = placeM(base, tilt, sc);
+    const top = 0.3 * sc;
+    lathe(B, [[0, 0], [0.07, 0.02], [0.1, 0.09], [0.096, 0.16], [0.065, 0.235], [0.074, 0.28], [0.088, 0.3]], 7, m,
+      (P) => {
+        const t = clamp01((P.y - base.y) / top);
+        const c = mix([0.55, 0.62, 0.22], [0.72, 0.18, 0.18], smooth01(0.25, 0.85, t));
+        return t > 0.92 ? [0.5, 0.06, 0.1] : mix(c, [0.55, 0.1, 0.14], spots(P, 47) * 0.7);
+      }, () => 0.4);
+    // The lid, open and tilted back over the mouth.
+    const lid = new THREE.CircleGeometry(0.085, 6).rotateX(-Math.PI / 2 + 0.9).translate(0, 0.33, -0.07);
+    lid.applyMatrix4(m);
+    B.geo(lid, () => [0.62, 0.22, 0.16], () => 0.45, 1, null, SMOOTH);
+  });
+  return B.build();
+}
+
+// Giant Venus flytrap: a rosette of traps, two red lobes fringed with teeth. They close when the
+// explorer comes near (their lobes turn on hinges in the shader).
+function dionee() {
+  const B = new Builder(), rand = mulberry32(31);
+  const n = 7;
+  for (let k = 0; k < n; k++) {
+    const a = (k / n) * Math.PI * 2 + rand() * 0.3, ca = Math.cos(a), sa = Math.sin(a), e = 0.35 + rand() * 0.35;
+    const bp = V(ca * 0.32, 0.1, sa * 0.32);
+    // Winged stalk from the heart of the rosette to the trap.
+    B.hinge(null);
+    strip(B, [V(ca * 0.03, 0.02, sa * 0.03), V(ca * 0.17, 0.08, sa * 0.17), bp], (s) => 0.035 + 0.05 * s, () => [0.35, 0.55, 0.18], () => 0.2, 0.1, BLADE.plain);
+    const d = V(ca * Math.cos(e), Math.sin(e), sa * Math.cos(e)), len = 0.42 + rand() * 0.1;
+    const side = new THREE.Vector3().crossVectors(d, UP).normalize(), up = new THREE.Vector3().crossVectors(side, d).normalize();
+    const open = 0.6;
+    for (const sg of [1, -1]) {
+      const w = side.clone().multiplyScalar(sg * Math.cos(open)).addScaledVector(up, Math.sin(open)).normalize();
+      const nrm = new THREE.Vector3().crossVectors(d, w).multiplyScalar(sg).normalize();
+      B.hinge(bp, d, -sg * (Math.PI / 2 - open) * 0.96);
+      const N = 6;
+      const mid = (u) => bp.clone().addScaledVector(d, len * u), edge = (u) => mid(u).addScaledVector(w, 0.2 * Math.sin(Math.PI * u));
+      const inner = [0.86, 0.2, 0.18], rim = [0.62, 0.7, 0.24];
+      for (let i = 0; i < N; i++) {
+        const u0 = i / N, u1 = (i + 1) / N;
+        B.tri(mid(u0), edge(u0), mid(u1), nrm, nrm, nrm, inner, rim, inner, 0.3, 0.35, 0.3, 1, SMOOTH);
+        B.tri(edge(u0), edge(u1), mid(u1), nrm, nrm, nrm, rim, rim, inner, 0.35, 0.35, 0.3, 1, SMOOTH);
+      }
+      // Teeth along the rim.
+      for (let i = 1; i < 8; i++) {
+        const u = i / 8, p = edge(u), tip = p.clone().addScaledVector(w, 0.09).addScaledVector(up, 0.02);
+        B.tri(p.clone().addScaledVector(d, -0.015), p.clone().addScaledVector(d, 0.015), tip, nrm, nrm, nrm, rim, rim, [0.85, 0.8, 0.35], 0.35, 0.35, 0.4, 1, SMOOTH);
+      }
+    }
+  }
+  B.hinge(null);
+  // A tall stalk of small white flowers above the traps.
+  tube(B, [V(0, 0, 0), V(0.05, 0.4, 0), V(0.02, 0.8, 0.04)], 0.012, 0.008, 3, () => [0.4, 0.55, 0.2], (P) => P.y, null, BLADE.smooth);
+  for (let k = 0; k < 3; k++) blob(B, rand, V(0.02 + (k - 1) * 0.04, 0.82 + k * 0.03, 0.04), 0.03, 0, [0.95, 0.95, 0.9], { sway: () => 0.8 });
+  return B.build();
+}
+
+// Trumpet pitchers: tall yellow-green tubes with a red throat and a hood, in a tuft by the water.
+function sarracenie() {
+  const B = new Builder(), rand = mulberry32(32);
+  for (let k = 0; k < 9; k++) {
+    const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * 0.28, H = 0.6 + rand() * 0.5;
+    const o = V(Math.cos(a) * r, 0, Math.sin(a) * r), dir = V(Math.cos(a) * 0.12, 1, Math.sin(a) * 0.12);
+    const m = placeM(o, dir, H);
+    lathe(B, [[0.012, 0], [0.025, 0.2], [0.045, 0.5], [0.07, 0.78], [0.1, 0.92], [0.106, 0.95]], 6, m,
+      (P) => { const t = clamp01(P.y / (H * 0.95)); return t > 0.9 ? [0.6, 0.1, 0.12] : mix([0.45, 0.6, 0.22], [0.9, 0.78, 0.28], t * t); }, (P) => P.y * 0.5);
+    const hood = new THREE.CircleGeometry(0.12, 6).rotateX(-Math.PI / 2 + 1.1).translate(0, 1.0, -0.08);
+    hood.applyMatrix4(m);
+    B.geo(hood, () => [0.82, 0.32, 0.16], (P) => P.y * 0.5, 1, null, SMOOTH);
+  }
+  for (let k = 0; k < 4; k++) {
+    const a = k * 1.6 + 0.3;
+    strip(B, frondPath(V(0, 0.02, 0), a, 0.45, 0.12, 0.15, 2), (s) => 0.06 * Math.sin(Math.PI * Math.min(1, 0.1 + s)), () => [0.4, 0.56, 0.2], () => 0.2, 0.1, BLADE.plain);
+  }
+  return B.build();
+}
+
+const BUILDERS = { cocotier, hibiscus, acacia, baobab, herbes, fromager, bananier, fougere, heliconia, pin, feuillu, arbremort, rocher, palmier, figuier, bambou, buisson, alocasia, tronc, champignons, nepenthes, dionee, sarracenie };
+const NO_LO = new Set(['hibiscus', 'herbes', 'heliconia', 'alocasia', 'champignons', 'nepenthes', 'dionee', 'sarracenie']);
 
 /** {type: {hi, lo, cards}} for every species; cards (leaf sprays for the near view) or null. */
 export function buildPlantGeometries() {
@@ -568,4 +867,7 @@ export function buildPlantGeometries() {
 }
 
 /** Per-type sway amplitude in metres at the tips. */
-export const SWAY = { cocotier: 0.35, hibiscus: 0.06, acacia: 0.12, baobab: 0.05, herbes: 0.16, fromager: 0.18, bananier: 0.2, fougere: 0.16, heliconia: 0.1, pin: 0.15, feuillu: 0.16, arbremort: 0, rocher: 0 };
+export const SWAY = {
+  cocotier: 0.35, hibiscus: 0.06, acacia: 0.12, baobab: 0.05, herbes: 0.16, fromager: 0.18, bananier: 0.2, fougere: 0.16, heliconia: 0.1, pin: 0.15, feuillu: 0.16, arbremort: 0, rocher: 0,
+  palmier: 0.3, figuier: 0.15, bambou: 0.32, buisson: 0.07, alocasia: 0.1, tronc: 0, champignons: 0, nepenthes: 0.05, dionee: 0.04, sarracenie: 0.05,
+};

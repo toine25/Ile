@@ -1,0 +1,163 @@
+[
+ {
+  "name": "J-sentier",
+  "eval": "document.querySelectorAll('#hud,#toasts,#bBook,#mini,#bSound').forEach(e=>e.style.visibility='hidden');window.__ile.drive=null",
+  "player": [
+   201.8,
+   95.6
+  ],
+  "yaw": 1.5707963267948966,
+  "pitch": 0.12,
+  "tod": 0.4,
+  "wait": 2500
+ },
+ {
+  "name": "stats-sentier",
+  "check": "(()=>{const s=window.__ile.vegetation.stats,r=window.__ile.renderer.info.render;return {ok:true,inst:s.instances,vegTris:s.tris,chunks:s.chunks,drawTris:r.triangles,calls:r.calls}})()"
+ },
+ {
+  "name": "J-labyrinthe",
+  "pos": [
+   206,
+   21.0,
+   96.5
+  ],
+  "look": [
+   190,
+   20.2,
+   95.0
+  ],
+  "tod": 0.42,
+  "player": [
+   230,
+   96
+  ],
+  "wait": 1500
+ },
+ {
+  "name": "stats-labyrinthe",
+  "check": "(()=>{const s=window.__ile.vegetation.stats,r=window.__ile.renderer.info.render;return {ok:true,inst:s.instances,vegTris:s.tris,chunks:s.chunks,drawTris:r.triangles,calls:r.calls}})()"
+ },
+ {
+  "name": "J-carnivores",
+  "player": [
+   226,
+   100
+  ],
+  "pos": [
+   216.2,
+   19.4,
+   103.4
+  ],
+  "look": [
+   218.4,
+   17.9,
+   107.0
+  ],
+  "tod": 0.45,
+  "wait": 1500
+ },
+ {
+  "name": "J-dionee-ferme",
+  "player": [
+   219.6,
+   104.4
+  ],
+  "pos": [
+   216.6,
+   19.6,
+   103.6
+  ],
+  "look": [
+   218.8,
+   17.9,
+   105.6
+  ],
+  "tod": 0.45,
+  "wait": 1500
+ },
+ {
+  "name": "J-nuit",
+  "player": [
+   209,
+   101
+  ],
+  "pos": [
+   205.6,
+   19.8,
+   101.4
+  ],
+  "look": [
+   207.6,
+   18.7,
+   103.0
+  ],
+  "tod": 0.97,
+  "wait": 1500
+ },
+ {
+  "name": "J-figuier",
+  "player": [
+   208,
+   121
+  ],
+  "pos": [
+   207.5,
+   19.5,
+   122.0
+  ],
+  "look": [
+   214.9,
+   24,
+   114.7
+  ],
+  "tod": 0.4,
+  "wait": 1500
+ },
+ {
+  "name": "J-canopee",
+  "player": [
+   180,
+   140
+  ],
+  "pos": [
+   150,
+   75,
+   170
+  ],
+  "look": [
+   230,
+   25,
+   90
+  ],
+  "tod": 0.4,
+  "wait": 2000
+ },
+ {
+  "name": "stats-canopee",
+  "check": "(()=>{const s=window.__ile.vegetation.stats,r=window.__ile.renderer.info.render;return {ok:true,inst:s.instances,vegTris:s.tris,chunks:s.chunks,drawTris:r.triangles,calls:r.calls}})()"
+ },
+ {
+  "name": "J-volcan",
+  "player": [
+   230,
+   -150
+  ],
+  "pos": [
+   230,
+   182,
+   -150
+  ],
+  "look": [
+   200,
+   40,
+   80
+  ],
+  "tod": 0.4,
+  "wait": 2500
+ },
+ {
+  "name": "stats-volcan",
+  "check": "(()=>{const s=window.__ile.vegetation.stats,r=window.__ile.renderer.info.render;return {ok:true,inst:s.instances,vegTris:s.tris,chunks:s.chunks,drawTris:r.triangles,calls:r.calls}})()"
+ }
+]
