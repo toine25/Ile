@@ -8,11 +8,11 @@ import { POOLS, VOLCANO } from '../src/config.js';
 const WONDERS = ['aube', 'coucher', 'etoiles', 'arcenciel', 'eaulumineuse', 'laverouge', 'panorama', 'fumerolles'];
 
 describe('catalog', () => {
-  it('holds 51 unique entries: 8 places, 12 animals, 22 plants, 9 wonders', () => {
-    expect(CATALOG.length).toBe(51);
-    expect(new Set(CATALOG.map((e) => e.id)).size).toBe(51);
+  it('holds 52 unique entries: 8 places, 12 animals, 22 plants, 10 wonders', () => {
+    expect(CATALOG.length).toBe(52);
+    expect(new Set(CATALOG.map((e) => e.id)).size).toBe(52);
     const count = (c) => CATALOG.filter((e) => e.cat === c).length;
-    expect([count('lieu'), count('animal'), count('plante'), count('merveille')]).toEqual([8, 12, 22, 9]);
+    expect([count('lieu'), count('animal'), count('plante'), count('merveille')]).toEqual([8, 12, 22, 10]);
     expect(CATS.map((c) => c.id)).toEqual(['lieu', 'animal', 'plante', 'merveille']);
   });
 
@@ -41,7 +41,7 @@ describe('discoveries', () => {
     expect(d.unlock('tortue')).toBe(false);
     expect(d.has('tortue')).toBe(true);
     expect(d.count()).toBe(1);
-    expect(d.total).toBe(51);
+    expect(d.total).toBe(52);
   });
 
   it('starts from saved ids and ignores unknown ones', () => {

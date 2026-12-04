@@ -81,10 +81,17 @@ export function createLandmarks(hf) {
   const puffMesh = createPuffs(puffs);
   group.add(puffMesh);
 
+  // Fresh water one can drink from: the pool under the falls, the stream above it, the springs.
+  const water = [
+    { x: casc.x, z: casc.z, r: casc.r + 1.4, name: 'le bassin' },
+    ...fall.path.filter((p) => !p.fall).filter((_, i) => i % 2 === 0).map((p) => ({ x: p.x, z: p.z, r: p.w / 2 + 1.3, name: 'le ruisseau' })),
+    ...springs.map((p) => ({ x: p.x, z: p.z, r: p.r + 1.4, name: 'la source' })),
+  ];
   return {
     group,
     colliders,
     crags,
+    water,
     /** Walkable surfaces raised above the terrain (the ruins platform), or -Infinity. */
     floor: (x, z) => ruinFloor(terrace, RUIN_YAW, x, z),
     /** How visible the waterfall's rainbow is right now (0–1). */

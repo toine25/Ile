@@ -1,4 +1,4 @@
-// What can be found on the island (the carnet's 50 entries) and the rules that find them.
+// What can be found on the island (the carnet's 52 entries) and the rules that find them.
 import { LANDMARKS, COVE } from '../world/landmarks.js';
 import { FLORA } from '../world/flora.js';
 import { POOLS, VOLCANO } from '../config.js';
@@ -79,6 +79,7 @@ const WONDERS = [
   ['panorama', '🔭', 'Le grand panorama', 'Du bord du cratère, on voit toute l’île : la jungle, la savane, le lagon et le large.'],
   ['fumerolles', '💨', 'Fumerolles', 'Le volcan respire : des panaches de vapeur s’échappent du sol près des sources chaudes.'],
   ['eruption', '🌋', 'Éruption', 'Le volcan gronde, le sol tremble et des fontaines de lave jaillissent du cratère. Il se rendort vite… jusqu’à la prochaine fois.'],
+  ['village', '🏘️', 'Ton village', 'Trois constructions côte à côte, de la fumée qui monte du feu : un vrai petit village est né sur l’île, rien qu’à toi.'],
 ];
 
 const HINTS = {
@@ -111,6 +112,7 @@ const HINTS = {
   panorama: 'monte tout en haut du volcan, de jour.',
   fumerolles: 'approche-toi des sources chaudes.',
   eruption: 'reste un moment près du volcan : il se réveille de temps en temps.',
+  village: 'construis trois bâtiments les uns près des autres (sac 🎒, onglet Construire).',
 };
 const WHERE = { plage: 'les plages', savane: 'la savane', jungle: 'la jungle', foret: 'la forêt d’altitude', volcan: 'les pentes du volcan', falaises: 'les falaises du nord' };
 const plantHint = (id) => {

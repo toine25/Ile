@@ -13,10 +13,11 @@ export function createToasts(root, onTap) {
     const e = queue.shift();
     const el = document.createElement('div');
     el.className = 'toast';
-    el.innerHTML = `<span class="ti"></span><span class="tt">Nouvelle découverte : <b></b></span>`;
+    el.innerHTML = `<span class="ti"></span><span class="tt"><span class="tm"></span> <b></b></span>`;
     el.querySelector('.ti').textContent = e.icon;
+    el.querySelector('.tm').textContent = e.msg !== undefined ? e.msg : 'Nouvelle découverte :';
     el.querySelector('b').textContent = e.name;
-    const tap = (ev) => { ev.preventDefault(); ev.stopPropagation(); onTap && onTap(e.id); };
+    const tap = (ev) => { ev.preventDefault(); ev.stopPropagation(); if (e.id && onTap) onTap(e.id); };
     el.addEventListener('touchstart', tap, { passive: false });
     el.addEventListener('mousedown', tap);
     box.appendChild(el);
@@ -24,10 +25,14 @@ export function createToasts(root, onTap) {
     setTimeout(() => {
       el.classList.remove('on');
       setTimeout(() => { el.remove(); busy = false; next(); }, 450);
-    }, 3200);
+    }, e.msg !== undefined ? 2600 : 3200);
   }
   return {
-    push(entry) { queue.push(entry); next(); },
+    push(entry) {
+      // The same short message twice in a row is said once.
+      if (entry.msg !== undefined && queue.some((q) => q.msg === entry.msg && q.name === entry.name)) return;
+      queue.push(entry); next();
+    },
     get pending() { return queue.length + (busy ? 1 : 0); },
   };
 }

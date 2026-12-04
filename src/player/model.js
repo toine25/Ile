@@ -73,5 +73,10 @@ export function createPlayerModel() {
       holder.add(held);
     },
     get held() { return held ? held.name : null; },
+    /** Where the held torch's flame burns, in the world (from the last drawn frame). */
+    torchTip(out) {
+      holder.updateWorldMatrix(true, false);
+      return out.set(0, 0.43, 0).applyMatrix4(holder.matrixWorld);
+    },
   };
 }

@@ -104,14 +104,14 @@ export function createMinimap(hf, explored = new Uint8Array(FOG_RES * FOG_RES)) 
     /** Share of the island's land cells already explored (0–1). */
     exploredLand() { let n = 0; for (const k of land) n += explored[k]; return land.length ? n / land.length : 0; },
     /** Reveal the fog around (x, z). Returns true if anything new was revealed. */
-    reveal(x, z) {
+    reveal(x, z, radius = REVEAL) {
       let changed = false;
-      const r = Math.ceil(REVEAL / ((2 * MAP_EXTENT) / FOG_RES));
+      const r = Math.ceil(radius / ((2 * MAP_EXTENT) / FOG_RES));
       const ci = toCell(x), cj = toCell(z);
       for (let j = cj - r; j <= cj + r; j++) for (let i = ci - r; i <= ci + r; i++) {
         if (i < 0 || j < 0 || i >= FOG_RES || j >= FOG_RES) continue;
         const wx = -MAP_EXTENT + (i + 0.5) * (2 * MAP_EXTENT) / FOG_RES, wz = -MAP_EXTENT + (j + 0.5) * (2 * MAP_EXTENT) / FOG_RES;
-        if (Math.hypot(wx - x, wz - z) > REVEAL) continue;
+        if (Math.hypot(wx - x, wz - z) > radius) continue;
         const k = j * FOG_RES + i;
         if (!explored[k]) { explored[k] = 1; erase(i, j); changed = true; }
       }

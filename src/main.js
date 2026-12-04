@@ -11,7 +11,7 @@ import { createPlayerModel } from './player/model.js';
 import { createTraces } from './player/traces.js';
 import { createFollowCamera } from './player/camera.js';
 import { createInput } from './input.js';
-import { scatter, createVegetation, createGrass, makeGrassMask } from './world/vegetation.js';
+import { scatter, createVegetation, createGrass, makeGrassMask, clearGrass } from './world/vegetation.js';
 import { createQualityMonitor } from './game/quality.js';
 import { buildColliders } from './world/colliders.js';
 import { createCanopyMap } from './world/canopy.js';
@@ -24,6 +24,14 @@ import { loadSave, writeSave, packGrid, unpackGrid } from './game/save.js';
 import { createToasts, createBookButton, createSoundButton } from './ui/hud.js';
 import { createAudio, shoreAround } from './audio/audio.js';
 import { createJournal } from './ui/journal.js';
+import { createInventory } from './game/inventory.js';
+import { createSurvival } from './game/survival.js';
+import { BUILDINGS } from './game/build.js';
+import { createPlay, distToBuilding } from './game/play.js';
+import { createResources, CHOP } from './world/resources.js';
+import { createStructures, createGhost } from './world/structures.js';
+import { createFire } from './world/fire.js';
+import { createNeeds, createActionButton, createBagButton, createGains, createVeil, createBuildBar, createBag } from './ui/camp.js';
 
 THREE.ColorManagement.enabled = false;
 
@@ -64,7 +72,8 @@ async function init() {
   const colliders = buildColliders(items);
   scene.add(vegetation.group);
   await setLoad('Les herbes ondulent…', 0.85);
-  const grass = createGrass(hf, heightTex, makeGrassMask(hf), quality);
+  const grassMask = makeGrassMask(hf);
+  const grass = createGrass(hf, heightTex, grassMask, quality);
   scene.add(grass.group);
   await setLoad('Des lieux secrets s’éveillent…', 0.9);
   const landmarks = createLandmarks(hf);
@@ -74,8 +83,11 @@ async function init() {
   scene.add(volcanoFx.group);
   let erupt = { power: 0, shake: 0, dist: 1e9 };
 
+  // The ground without buildings (where a new one may stand), and with them (where one walks).
+  const ground = (x, z) => { const g = sampleHeight(hf, x, z), f = landmarks.floor(x, z); return f > g ? f : g; };
+  let structs = null;
   const env = {
-    height: (x, z) => { const g = sampleHeight(hf, x, z), f = landmarks.floor(x, z); return f > g ? f : g; },
+    height: (x, z) => { const g = ground(x, z); if (!structs) return g; const f = structs.floor(x, z); return f > g ? f : g; },
     wave: (x, z, t) => waveHeightAt(x, z, t, Math.max(0, -sampleHeight(hf, x, z))),
     t: 0,
     colliders: (x, z) => colliders.query(x, z),
@@ -87,6 +99,27 @@ async function init() {
   const spawn = findSpawn(env.height);
   if (saved && saved.pos && env.height(saved.pos[0], saved.pos[1]) > -0.8) { spawn.x = saved.pos[0]; spawn.z = saved.pos[1]; }
   if (saved && saved.tod !== null) day.tod = saved.tod;
+  if (saved) day.n = saved.day;
+  // What the explorer carries, the three gauges, the buildings and what the island gives.
+  const inv = createInventory(saved ? saved.bag : {});
+  const surv = createSurvival(saved ? saved.needs : {});
+  structs = createStructures(colliders, saved ? saved.builds : []);
+  scene.add(structs.group);
+  // A grid of the plants, to clear the small ones from under a building.
+  const plantGrid = new Map();
+  for (const it of items) { const k = `${Math.floor(it.x / 16)},${Math.floor(it.z / 16)}`; if (!plantGrid.has(k)) plantGrid.set(k, []); plantGrid.get(k).push(it); }
+  function clearUnder(s) {
+    const r = BUILDINGS[s.type].pier ? 14 : BUILDINGS[s.type].r + 4;
+    for (let j = Math.floor((s.z - r) / 16); j <= Math.floor((s.z + r) / 16); j++) for (let i = Math.floor((s.x - r) / 16); i <= Math.floor((s.x + r) / 16); i++) {
+      for (const it of plantGrid.get(`${i},${j}`) || []) if (distToBuilding(s, it.x, it.z) < 0.4) { vegetation.setHidden(it, true); colliders.setPlant(it, false); }
+    }
+    if (!BUILDINGS[s.type].pier) clearGrass(grassMask, hf.size, s.x, s.z, BUILDINGS[s.type].r + 0.6);
+  }
+  for (const s of structs.list) clearUnder(s);
+  const res = createResources({ items, vegetation, colliders, height: (x, z) => sampleHeight(hf, x, z), biomeOf: biomeAt, covered: (x, z) => structs.list.some((s) => distToBuilding(s, x, z) < 0.4) }, saved ? saved.land : {});
+  scene.add(res.group);
+  const fire = createFire();
+  scene.add(fire.mesh);
   const player = createPlayerState(spawn.x, spawn.z, env);
   const model = createPlayerModel();
   scene.add(model.group, model.shadow);
@@ -99,6 +132,7 @@ async function init() {
     const g = sampleHeight(hf, x, z), f = landmarks.floor(x, z);
     let onFloor = null;
     if (f > g + 0.05) onFloor = Math.hypot(x - LANDMARK_POS.epave.x, z - LANDMARK_POS.epave.z) < 45 ? 'wood' : 'stone';
+    if (structs.floor(x, z) > Math.max(g, f) + 0.05) onFloor = 'wood';
     return audio.surface({ biome: biomeAt(x, z, g), wading: player.wading, onFloor });
   }
   const sound = { shore: { dist: 999, dir: null }, biome: 'plage', t: 0, mode: player.mode };
@@ -169,7 +203,7 @@ async function init() {
   const mini = $('mini'), mapFull = $('mapFull'), mapCanvas = $('mapCanvas');
   let mapOpen = false;
   const setMap = (on) => {
-    if (on && journal.isOpen) return;
+    if (on && (journal.isOpen || bag.isOpen)) return;
     if (mapOpen !== on) audio.sfx('ui');
     mapOpen = on;
     mapFull.classList.toggle('on', on);
@@ -183,8 +217,13 @@ async function init() {
   mapFull.addEventListener('mousedown', tapFull);
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyM') setMap(!mapOpen);
-    else if (e.code === 'KeyC' && state === 'play') { setMap(false); journal.toggle(); }
-    else if (e.code === 'Escape') { setMap(false); journal.hide(); }
+    else if (e.code === 'KeyC' && state === 'play') { setMap(false); bag.hide(); journal.toggle(); }
+    else if (e.code === 'Escape') { setMap(false); journal.hide(); bag.hide(); play.placeCancel(); }
+    else if (state !== 'play') return;
+    else if (e.code === 'KeyE') { if (!play.placing) play.press(); }
+    else if (e.code === 'KeyB' || e.code === 'KeyI') toggleBag();
+    else if (e.code === 'KeyR' && play.placing) play.placeTurn();
+    else if (e.code === 'Enter' && play.placing) placeOk();
   });
 
   // The carnet: what has been found, the toasts that announce it, and the save that keeps it.
@@ -197,8 +236,67 @@ async function init() {
   const toasts = createToasts(hud, (id) => { setMap(false); journal.show(id); });
   const settings = (saved && saved.settings) || {};
   createSoundButton(hud, audio.on, (on) => { audio.setOn(on); settings.sound = on; save(); });
+
+  // Survival and building: the gauges, the action button, the bag and its workshop.
+  const gains = createGains(hud);
+  const veil = createVeil(app);
+  const say = (msg, icon, name) => toasts.push({ msg, icon, name: name || '' });
+  const markBuilding = (s) => {
+    const b = BUILDINGS[s.type];
+    if (!s.done || !(b.shelter || b.water || s.type === 'feu')) return;
+    minimap.markers.push({ x: s.x, z: s.z, color: '#ff9b5e', label: b.house ? (s.type === 'maison' ? 'Ta maison' : 'Ta cabane') : '' });
+  };
+  for (const s of structs.list) markBuilding(s);
+  const play = createPlay({
+    player, model, day, inv, surv, res, structs, colliders, ground, water: landmarks.water,
+    blocked: (x, z) => {
+      for (const l of Object.values(LANDMARK_POS)) if (Math.hypot(x - l.x, z - l.z) < l.clear - 3) return true;
+      return Math.hypot(x - VOLCANO.x, z - VOLCANO.z) < VOLCANO.craterRadius + 8;
+    },
+    audio, gains: (text, icon) => gains.push(text, icon), toast: say, veil,
+    teleport(x, z, yaw, keepCam) {
+      Object.assign(player, createPlayerState(x, z, env));
+      player.yaw = yaw;
+      if (!keepCam) follow.yaw = yaw - Math.PI;
+    },
+    spawn: { x: spawn.x, z: spawn.z, yaw: spawn.yaw + Math.PI },
+    save: () => save(), now: () => day.now(),
+    makeGhost(type) { const g = createGhost(type); scene.add(g.group); buildBar.show(type); hud.classList.add('placing'); return g; },
+    dropGhost(g) { scene.remove(g.group); g.dispose(); buildBar.hide(); hud.classList.remove('placing'); },
+    onBuilt(s) { clearUnder(s); res.refresh(); markBuilding(s); villageCheck(); },
+  }, saved ? saved.hands : {});
+  const needs = createNeeds(hud, () => openBag('sac'));
+  const actBtn = createActionButton(hud, () => { if (!play.placing) play.press(); });
+  const bagBtn = createBagButton(hud, () => toggleBag());
+  const buildBar = createBuildBar(hud, { onTurn: () => { play.placeTurn(); audio.sfx('ui'); }, onOk: () => placeOk(), onCancel: () => { play.placeCancel(); audio.sfx('ui'); } });
+  function placeOk() {
+    const P = play.placing;
+    if (P && P.check && !P.check.ok) { say('Impossible ici :', '🚫', P.check.reason.toLowerCase()); return; }
+    if (play.placeConfirm()) res.refresh();
+  }
+  const bag = createBag(app, {
+    inv, surv, play, structures: structs, day,
+    onClose: () => { bag.hide(); audio.sfx('ui'); },
+    onBalade(on) {
+      surv.enabled = !on;
+      say(on ? 'Mode balade :' : 'Mode survie :', on ? '🌺' : '🍌', on ? 'faim, soif et fatigue en pause' : 'pense à boire et à manger');
+      save();
+    },
+    onBuild(type) { bag.hide(); if (play.placeStart(type)) audio.sfx('ui'); },
+  });
+  function openBag(tab) { if (state !== 'play' || play.locked) return; setMap(false); journal.hide(); play.placeCancel(); bag.show(tab); audio.sfx('ui'); }
+  function toggleBag() { if (bag.isOpen) { bag.hide(); audio.sfx('ui'); } else openBag(); }
+  // A village: three finished buildings standing together.
+  function villageCheck() {
+    const done = structs.list.filter((s) => s.done && !BUILDINGS[s.type].fence && s.type !== 'torche');
+    for (const s of done) if (done.filter((o) => Math.hypot(o.x - s.x, o.z - s.z) < 25).length >= 3) { discover('village'); return; }
+  }
   function save() {
-    return writeSave({ found: disc.list(), explored: packGrid(minimap.explored), pos: [player.pos[0], player.pos[2]], tod: day.tod, settings });
+    res.prune(day.now());
+    return writeSave({
+      found: disc.list(), explored: packGrid(minimap.explored), pos: [player.pos[0], player.pos[2]], tod: day.tod, settings,
+      day: day.n, bag: inv.toJSON(), needs: surv.toJSON(), builds: structs.toJSON(), land: res.toJSON(), hands: play.toJSON(),
+    });
   }
   function discover(id) {
     if (!disc.unlock(id)) return;
@@ -254,6 +352,11 @@ async function init() {
   function enter() {
     if (state !== 'title') return;
     state = 'play';
+    // The first time: how to gather and build.
+    if (!settings.campTip && !TEST) {
+      settings.campTip = true;
+      setTimeout(() => say('Astuce :', '🎒', 'ramasse ce qui traîne au sol, puis ouvre ton sac pour fabriquer et construire'), 9000);
+    }
     startEl.classList.add('gone');
     hud.classList.remove('hidden');
     try { const el = document.documentElement; if (el.requestFullscreen) el.requestFullscreen().catch(() => {}); } catch (_) { /* not allowed */ }
@@ -266,7 +369,9 @@ async function init() {
 
   const free = { on: false, track: null, pos: new THREE.Vector3(), look: new THREE.Vector3() };
   let haze = 0;
-  let last = performance.now(), t = 0, hintTimer = 0, fpsAcc = 0, fpsN = 0, miniT = 1, revealT = 1, discT = 0, saveT = 0;
+  let last = performance.now(), t = 0, hintTimer = 0, fpsAcc = 0, fpsN = 0, miniT = 1, revealT = 1, discT = 0, saveT = 0, crackleT = 0, hudT = 0;
+  const tipV = new THREE.Vector3();
+  const STOPPABLE = new Set(['stretch', 'sit', 'seat', 'sleep', 'chop', 'build', 'craft']);
 
   function frame(now) {
     const raw = Math.max(0, (now - last) / 1000);
@@ -282,17 +387,18 @@ async function init() {
     applySkyToUniforms(s);
     U.uTime.value = t;
 
-    const live = state === 'play' && !mapOpen && !journal.isOpen;
+    const live = state === 'play' && !mapOpen && !journal.isOpen && !bag.isOpen && !play.locked;
     let mv = live ? input.move : { x: 0, y: 0 };
-    // A gesture holds the explorer in place; moving ends a loop (sitting, sleeping) or a stretch.
-    if (model.busy && Math.hypot(mv.x, mv.y) > 0.2 && (model.action === 'stretch' || model.action === 'sit' || model.action === 'sleep')) model.cancel();
+    // A gesture holds the explorer in place; moving ends a loop (sitting, sleeping), a stretch or the work.
+    if (model.busy && Math.hypot(mv.x, mv.y) > 0.2 && STOPPABLE.has(model.action)) { model.cancel(); play.interrupt(); }
     if (model.busy) mv = { x: 0, y: 0 };
     const drive = TEST && window.__ile && window.__ile.drive; // test helper: a steady joystick
     if (drive && !model.busy) mv = drive;
-    const inp = { mx: mv.x, mz: mv.y, run: (live && input.run) || !!(drive && drive.run), jump: live && !model.busy && input.consumeJump() };
+    const inp = { mx: mv.x, mz: mv.y, run: ((live && input.run) || !!(drive && drive.run)) && surv.canRun(), jump: live && !model.busy && input.consumeJump(), speedMul: surv.speedMul() };
     const look = input.consumeLook();
     if (live) follow.look(look.dx, look.dy);
-    stepPlayer(player, inp, follow.yaw, dt, env);
+    // Seated on a bench the explorer stays put (the bench is solid and would push them off).
+    if (model.action === 'seat' && model.busy) { player.vel[0] = player.vel[2] = 0; } else stepPlayer(player, inp, follow.yaw, dt, env);
     animCtx.t = t;
     lookT -= dt;
     if (lookT <= 0) { lookT = 0.4; pickLook(); }
@@ -302,7 +408,7 @@ async function init() {
       if (e.type === 'step') audio.sfx('step', { surface: footSurface(player.pos[0], player.pos[2]), power: 0.55 + 0.5 * e.run });
       else if (e.type === 'land') audio.sfx('land', { surface: footSurface(e.x, e.z), power: 0.5 + 0.8 * e.impact });
       else if (e.type === 'stroke') audio.sfx('stroke', { power: e.style === 'crawl' ? 0.32 : 0.22 });
-      else if (e.type === 'impact') audio.sfx(IMPACT_SFX[e.action] || 'rustle');
+      else if (e.type === 'impact') { audio.sfx(IMPACT_SFX[e.action] || 'rustle'); if (state === 'play') play.onImpact(e.action); }
     }
     model.events.length = 0;
     if (sound.mode !== 'air' && player.mode === 'air' && player.vel[1] > 2) audio.sfx('jump');
@@ -310,6 +416,22 @@ async function init() {
     sound.mode = player.mode;
     audio.update(dt, listen(dt));
     traces.update(dt, player, model);
+    if (state === 'play') play.update(dt, { running: inp.run && player.speed > 5, swimming: player.mode === 'swim' });
+    res.update(dt, player.pos[0], player.pos[2], day.now());
+    structs.update(dt, player.pos);
+    // Fires and the torch: flames, their warm light, the crackle heard close by.
+    const flames = structs.flames();
+    let torch = null;
+    if (play.torchLit) { model.torchTip(tipV); torch = { x: tipV.x, y: tipV.y, z: tipV.z, s: 0.32 }; }
+    fire.update(flames, torch, player.pos, t);
+    crackleT -= dt;
+    if (crackleT <= 0) {
+      crackleT = 0.7;
+      let nd = 1e9;
+      for (const f of flames) nd = Math.min(nd, Math.hypot(f.x - player.pos[0], f.z - player.pos[2]) / (f.s > 1 ? 1 : 0.5));
+      if (torch) nd = Math.min(nd, 4);
+      if (nd < 16) audio.sfx('fire', { power: 1 - nd / 16 });
+    }
 
     U.uPlayer.value.set(player.pos[0], player.pos[1], player.pos[2]);
     landmarks.update(t, day.tod);
@@ -360,7 +482,20 @@ async function init() {
       revealT += dt;
       if (revealT > 0.5) {
         revealT = 0;
-        if (minimap.reveal(player.pos[0], player.pos[2]) && mapOpen) minimap.drawFull(mapCanvas, player);
+        // From up on the watchtower the view carries far across the island.
+        const high = player.pos[1] - ground(player.pos[0], player.pos[2]) > 4;
+        if (minimap.reveal(player.pos[0], player.pos[2], high ? 260 : undefined) && mapOpen) minimap.drawFull(mapCanvas, player);
+      }
+      hudT -= dt;
+      if (hudT <= 0) {
+        hudT = 0.12;
+        needs.update(surv);
+        const W = play.work;
+        if (W) {
+          const p = W.kind === 'build' ? W.target.progress / BUILDINGS[W.target.type].work : 1 - (play.hp(W.target) ?? CHOP[W.target.type].hp) / CHOP[W.target.type].hp;
+          actBtn.set({ icon: '✋', label: W.kind === 'build' ? 'Arrêter de construire' : 'Arrêter de couper' }, p);
+        } else actBtn.set(play.placing || model.busy ? null : play.action);
+        if (play.placing) buildBar.set(play.placing.check);
       }
       miniT += dt;
       if (miniT > 1 / 30) { miniT = 0; minimap.draw(mini, player, follow.yaw, 200); }
@@ -391,12 +526,14 @@ async function init() {
   window.__ile = {
     ready: true,
     hf, day, player, follow, monitor, minimap, colliders, view, setMap, fauna, landmarks, disc, journal, toasts, save, model, traces, input, audio, vegetation, items, renderer, canopy, volcanoFx,
+    inv, surv, play, structs, res, bag, fire, openBag,
     applyQuality,
     setView(v) {
       free.track = v.track ? { id: v.track, off: v.off || [6, 2.5, 6] } : null;
       if (v.track) free.on = true;
       if (v.player) {
         free.on = false;
+        model.cancel();
         Object.assign(player, createPlayerState(v.player[0], v.player[1], env));
       }
       if (v.pos) { free.on = true; free.pos.set(...v.pos); free.look.set(...(v.look || [0, 0, 0])); }
@@ -404,6 +541,20 @@ async function init() {
       if (v.pitch !== undefined) follow.pitch = v.pitch;
       if (v.tod !== undefined) day.tod = v.tod;
       if (v.erupt !== undefined) volcanoFx.force(v.erupt);
+      if (v.give) for (const [id, n] of Object.entries(v.give)) inv.add(id, n);
+      if (v.needs) for (const [k, x] of Object.entries(v.needs)) { if (k === 'enabled') surv.enabled = x; else surv.set(k, x); }
+      // Buildings put up at once, around a point: [{type, at: [dx, dz], rot, progress?}].
+      if (v.build) {
+        for (const b of v.build) {
+          const x = player.pos[0] + b.at[0], z = player.pos[2] + b.at[1];
+          const s = structs.add(b.type, x, z, b.rot || 0, b.base ?? ground(x, z), day.now());
+          s.progress = Math.max(0, (b.progress ?? BUILDINGS[b.type].work) - 1);
+          structs.hammer(s);
+          clearUnder(s);
+          markBuilding(s);
+        }
+        res.refresh();
+      }
     },
   };
 }

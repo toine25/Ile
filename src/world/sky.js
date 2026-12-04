@@ -147,7 +147,7 @@ function cloudGeometry(rand) {
 /** Merge non-indexed-compatible geometries (position + normal only). */
 export function mergeSimple(geos) {
   let vCount = 0, iCount = 0;
-  const parts = geos.map((g) => (g.index ? g : g.toNonIndexed()));
+  const parts = geos; // indexed and non-indexed pieces are both handled below
   for (const g of parts) { vCount += g.attributes.position.count; iCount += g.index ? g.index.count : g.attributes.position.count; }
   const pos = new Float32Array(vCount * 3), nor = new Float32Array(vCount * 3);
   const idx = new Uint32Array(iCount);

@@ -387,9 +387,22 @@ export function createSoundscape(ctx, destination, { seed = 7 } = {}) {
     pick: (t) => { noise(B.white, t, 0.3, env(t, 0.02, 0.06, 0.15, filter('bandpass', 2800, 0.7, sfx))); tone(t + 0.12, sfx, 'sine', 600, 900, 0.05, 0.05, 0.003); },
     drink: (t) => { for (let i = 0; i < 3; i++) bubble(t + i * 0.32, sfx, 260, 520, 0.12, 0.12); },
     eat: (t) => { for (let i = 0; i < 3; i++) noise(B.white, t + i * 0.22, 0.12, env(t + i * 0.22, 0.003, 0.08, 0.05, filter('bandpass', 2000, 0.9, sfx))); },
-    fire: (t) => { for (let i = 0; i < 4; i++) noise(B.white, t + rand() * 0.5, 0.05, env(t, 0.001, 0.05, 0.015, filter('highpass', 2500, 0.7, sfx))); },
+    fire: (t, o) => {
+      const p = o.power ?? 1;
+      for (let i = 0; i < 4; i++) { const u = t + rand() * 0.6; noise(B.white, u, 0.05, env(u, 0.001, (0.03 + rand() * 0.05) * p, 0.015, filter('highpass', 2200 + rand() * 1500, 0.7, sfx))); }
+      noise(B.brown, t, 0.7, env(t, 0.2, 0.05 * p, 0.4, filter('lowpass', 300, 0.6, sfx)));
+    },
     ui: (t) => tone(t, sfx, 'sine', 1180, 1250, 0.09, 0.05, 0.004),
     eruption: (t, o) => eruption(t, o.power ?? 1),
+    // A tree comes down: creaking wood, the swish of the crown, then the thud on the ground.
+    creak: (t) => { tone(t, sfx, 'sawtooth', 95, 70, 0.5, 0.05, 0.08); tone(t + 0.25, sfx, 'sawtooth', 120, 80, 0.45, 0.04, 0.06); noise(B.white, t + 0.5, 1.2, env(t + 0.5, 0.4, 0.07, 0.7, filter('bandpass', 2600, 0.4, sfx))); },
+    thud: (t) => { const d = ctx.createGain(); d.gain.value = 1.2; d.connect(sfx); d.connect(sfxVerb); tone(t, d, 'sine', 70, 34, 0.5, 0.6, 0.004); noise(B.brown, t, 0.7, env(t, 0.004, 0.45, 0.45, filter('lowpass', 380, 0.7, d))); noise(B.white, t + 0.05, 0.8, env(t + 0.05, 0.05, 0.08, 0.6, filter('bandpass', 3000, 0.4, d))); },
+    // A new tool or the last blow of a building: a small bright fanfare of plucked notes.
+    craft: (t) => { for (const [k, f] of [[0, 523], [1, 659], [2, 784]]) tone(t + k * 0.09, sfx, 'triangle', f, f, 0.35, 0.09, 0.004); },
+    built: (t) => { const d = ctx.createGain(); d.gain.value = 1; d.connect(sfx); d.connect(sfxVerb); for (const [k, f] of [[0, 392], [1, 523], [2, 659], [3, 784], [4, 1046]]) tone(t + k * 0.11, d, 'triangle', f, f, 0.6, 0.1, 0.004); },
+    place: (t) => { tone(t, sfx, 'triangle', 220, 160, 0.14, 0.2, 0.003); noise(B.brown, t, 0.25, env(t, 0.005, 0.2, 0.15, filter('lowpass', 600, 0.7, sfx))); },
+    // A low, soft "hm": hungry, thirsty or tired.
+    need: (t) => { tone(t, sfx, 'sine', 330, 300, 0.25, 0.06, 0.03); tone(t + 0.22, sfx, 'sine', 262, 250, 0.35, 0.05, 0.03); },
   };
   // An eruption: the deep rumble swells, a muffled boom as the lava leaps, then the crackle and
   // hiss of the spatter (heard only up close). power: 0 far away … 1 at the rim.

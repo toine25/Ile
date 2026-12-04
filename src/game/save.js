@@ -6,7 +6,13 @@ function defaultStorage() {
   try { return globalThis.localStorage || null; } catch { return null; }
 }
 
-/** {found: string[], explored: string, pos: [x, z] | null, tod: number | null, settings: {}} or null. */
+const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+
+/**
+ * {found: string[], explored: string, pos: [x, z] | null, tod: number | null, day: number, settings: {},
+ *  bag: {}, needs: {}, builds: [], land: {taken, picked, cut}, hands: {gourd, shelter}} or null.
+ * Each part is only checked for its shape here; the module that owns it checks the details.
+ */
 export function loadSave(storage = defaultStorage()) {
   try {
     if (!storage) return null;
@@ -21,6 +27,12 @@ export function loadSave(storage = defaultStorage()) {
       pos,
       tod: Number.isFinite(d.tod) && d.tod >= 0 && d.tod < 1 ? d.tod : null,
       settings: d.settings && typeof d.settings === 'object' ? d.settings : {},
+      day: Number.isInteger(d.day) && d.day >= 0 ? d.day : 0,
+      bag: obj(d.bag),
+      needs: obj(d.needs),
+      builds: Array.isArray(d.builds) ? d.builds.filter((b) => b && typeof b === 'object') : [],
+      land: { taken: obj(obj(d.land).taken), picked: obj(obj(d.land).picked), cut: obj(obj(d.land).cut) },
+      hands: obj(d.hands),
     };
   } catch {
     return null;

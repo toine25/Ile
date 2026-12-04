@@ -33,9 +33,15 @@ function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 10139
 // A.hand(side, [x, y, z], w, frame) asks inverse kinematics for the wrist ('root' or 'mouth');
 // A.curl(side, c) closes the hand; A.jaw(v), A.lids(v), A.heels(v) (tiptoe), A.impact().
 const bump = (u, a, b, f = 0.08) => smooth(a - f, a + f, u) * (1 - smooth(b - f, b + f, u));
+// Impacts (the blow lands, the hand closes on the fruit…) at fixed times, so a slow frame never skips one:
+// hits(t) is how many have landed after t seconds.
+const once = (at) => (t) => (t >= at ? 1 : 0);
+const every = (start, period, n) => (t) => Math.max(0, Math.min(n, Math.floor((t - start) / period) + 1));
+
 export const ACTIONS = {
   pick: {
     dur: 1.4,
+    hits: once(0.71),
     pose(A, u) {
       const k = bump(u, 0.22, 0.78, 0.18);
       A.hips(0, -0.6 * k, -0.14 * k);
@@ -43,11 +49,11 @@ export const ACTIONS = {
       A.hand('R', [-0.1, 0.06, 0.42], bump(u, 0.3, 0.62, 0.12));
       A.hand('L', [0.18, 0.62, 0.3], k * 0.6);
       A.curl('R', u > 0.5 ? 1.0 : 0.1);
-      if (u > 0.5 && u < 0.52) A.impact();
     },
   },
   reach: {
     dur: 1.7,
+    hits: once(0.83),
     pose(A, u) {
       const k = bump(u, 0.18, 0.72, 0.16);
       A.heels(0.55 * k); A.hips(0, 0.06 * k, 0);
@@ -55,22 +61,22 @@ export const ACTIONS = {
       A.hand('R', [0.02, 2.22, 0.32], bump(u, 0.22, 0.62, 0.14));
       A.hand('L', [0.2, 1.75, 0.28], k * 0.7);
       A.curl('R', u > 0.48 ? 1.0 : 0.05);
-      if (u > 0.48 && u < 0.5) A.impact();
     },
   },
   shake: {
     dur: 2.0,
+    hits: every(0.547, 1 / 6.4, 6), // each time the trunk sways to its fullest
     pose(A, u, t) {
       const k = bump(u, 0.15, 0.85, 0.12), r = Math.sin(t * TAU * 3.2) * k;
       A.hips(0, -0.08 * k, -0.06 * k + 0.05 * r);
       A.e('spine', 0.15 * k - 0.1 * r, 0, 0);
       for (const [s, sg] of SIDES) A.hand(s, [0.11 * sg, 1.25 + 0.03 * r, 0.36 + 0.04 * r], k);
       A.curl('L', 1.1 * k); A.curl('R', 1.1 * k);
-      if (Math.abs(r) > 0.98) A.impact();
     },
   },
   chop: {
     dur: 3.3,
+    hits: every(0.674, 1.1, 3),
     pose(A, u, t) {
       const c = (t / 1.1) % 1, k = bump(u, 0.06, 0.94, 0.06);
       // Wind up over the shoulder, then a swing down and across; the blow lands at c ≈ 0.62.
@@ -84,11 +90,11 @@ export const ACTIONS = {
         A.e('hand' + s, 0.2 * k, 0, 0);
         A.curl(s, 1.25 * k);
       }
-      if (c > 0.6 && c < 0.625) A.impact();
     },
   },
   drink: {
     dur: 2.8, legsFK: true,
+    hits: once(1.68),
     pose(A, u) {
       const k = bump(u, 0.12, 0.88, 0.12), scoop = bump(u, 0.25, 0.48, 0.07), sip = bump(u, 0.56, 0.82, 0.08);
       A.hips(0, -0.46 * k, -0.06 * k);
@@ -105,6 +111,7 @@ export const ACTIONS = {
   },
   eat: {
     dur: 2.3,
+    hits: once(0.7),
     pose(A, u, t) {
       const bite = bump(u, 0.2, 0.42, 0.08) + bump(u, 0.55, 0.75, 0.08);
       A.hand('R', [-0.01, -0.06, 0.035], bite, 'mouth');
@@ -115,6 +122,7 @@ export const ACTIONS = {
   },
   build: {
     dur: 2.4,
+    hits: every(0.516, 0.8, 3),
     pose(A, u, t) {
       const c = (t / 0.8) % 1, k = bump(u, 0.08, 0.92, 0.08);
       const up = c < 0.55 ? smooth(0, 0.55, c) : 1 - smooth(0.55, 0.68, c);
@@ -126,7 +134,6 @@ export const ACTIONS = {
       A.curl('R', 1.2 * k);
       A.hand('L', [0.1, 0.62, 0.52], k);
       A.curl('L', 0.8 * k);
-      if (c > 0.63 && c < 0.66) A.impact();
     },
   },
   craft: {
@@ -153,6 +160,20 @@ export const ACTIONS = {
         A.curl(s, 0.5 * k);
       }
       A.e('spine', (0.22 + 0.01 * b) * k, 0, 0); A.e('chest', 0.05 * k, 0, 0); A.e('neck', -0.05 * k, 0, 0);
+    },
+  },
+  // Sitting on a bench: thighs level on the seat, shins hanging down.
+  seat: {
+    dur: 4, loop: true, legsFK: true,
+    pose(A, u, t, k) {
+      const b = Math.sin(t * TAU * 0.22);
+      A.hips(0, -0.43 * k, -0.02 * k);
+      for (const [s, sg] of SIDES) {
+        A.e('thigh' + s, -1.5 * k, 0, 0.1 * sg * k); A.e('shin' + s, 1.45 * k, 0, 0); A.e('foot' + s, 0.05 * k, 0, 0);
+        A.hand(s, [0.2 * sg, 0.5, 0.22], k);
+        A.curl(s, 0.5 * k);
+      }
+      A.e('spine', (-0.06 + 0.01 * b) * k, 0, 0); A.e('chest', 0.02 * k, 0, 0); A.e('neck', 0.05 * k, 0, 0);
     },
   },
   sleep: {
@@ -430,7 +451,7 @@ export function createAnimator(rig, root) {
 
     // A stretch after a long rest.
     S.idleT = idle > 0.9 && !act ? S.idleT + dt : 0;
-    if (S.idleT > 24) { S.idleT = 0; act = { name: 'stretch', def: ACTIONS.stretch, t: 0, w: 0, cancel: false, cancelAt: 0, impacted: false }; }
+    if (S.idleT > 24) { S.idleT = 0; act = { name: 'stretch', def: ACTIONS.stretch, t: 0, w: 0, cancel: false, cancelAt: 0, impacted: false, hitN: 0, noHits: false }; }
 
     // ---- Gesture -----------------------------------------------------------------------------
     const handReq = [];
@@ -456,8 +477,14 @@ export function createAnimator(rig, root) {
       };
       const u = def.loop ? (act.t / def.dur) % 1 : clamp(act.t / def.dur, 0, 1);
       def.pose(A, u, act.t, 1);
-      if (impact && !act.impacted) { act.impacted = true; events.push({ type: 'impact', action: act.name }); }
-      if (!impact) act.impacted = false;
+      if (def.hits) {
+        // A gesture cut short lands no more blows.
+        const n = act.noHits ? act.hitN : def.hits(act.t);
+        while (act.hitN < n) { act.hitN++; events.push({ type: 'impact', action: act.name }); }
+      } else {
+        if (impact && !act.impacted) { act.impacted = true; events.push({ type: 'impact', action: act.name }); }
+        if (!impact) act.impacted = false;
+      }
       // Bones the gesture moves take its pose; the others keep the locomotion (breathing, look).
       for (const n of NAMES) {
         const a = EA[n];
@@ -626,12 +653,13 @@ export function createAnimator(rig, root) {
     act(name) {
       const def = ACTIONS[name];
       if (!def) return 0;
-      act = { name, def, t: 0, w: 0, cancel: false, cancelAt: 0, impacted: false };
+      act = { name, def, t: 0, w: 0, cancel: false, cancelAt: 0, impacted: false, hitN: 0, noHits: false };
       return def.dur;
     },
     /** Stop a looping gesture (sit, sleep) or cut a gesture short. */
     cancel() {
       if (!act) return;
+      act.noHits = true;
       if (act.def.loop) { if (!act.cancel) { act.cancel = true; act.cancelAt = act.t; } } else act.t = Math.max(act.t, act.def.dur - 0.3);
     },
   };

@@ -41,6 +41,7 @@ export function stepPlayer(s, input, camYaw, dt, env) {
   const x = s.pos[0], z = s.pos[2];
   const ground = env.height(x, z);
   let maxSpeed = s.mode === 'swim' ? (input.run ? MOVE.swimFast : MOVE.swim) : (input.run ? MOVE.run : MOVE.walk);
+  if (input.speedMul != null) maxSpeed *= input.speedMul; // hunger, thirst or tiredness slow the explorer down
   s.wading = s.mode === 'walk' ? Math.min(1, Math.max(0, -ground / SWIM_DEPTH)) : 0;
   if (s.mode === 'walk' && -ground > 0.25) maxSpeed *= 1 - 0.35 * s.wading;
   if (s.mode === 'walk' && dl > 1e-6) {

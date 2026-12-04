@@ -18,6 +18,8 @@ export const U = {
   uLava: { value: new THREE.Vector4(0, 0, 0, 0) },  // x, y, z, radius of the lava lake (0 = none)
   uHaze: { value: new THREE.Vector4(0.6, 0.7, 0.6, 0) }, // colour and strength of the jungle mist
   uErupt: { value: 0 },      // 0 calm … 1 at the height of an eruption (volcano.js)
+  uFire: { value: new THREE.Vector4(0, 0, 0, 0) },  // the closest camp fire: x, y, z, strength (fire.js)
+  uTorch: { value: new THREE.Vector4(0, 0, 0, 0) }, // the torch in the explorer's hand
   uCanopy: { value: null },  // canopy cover map (see canopy.js)
 };
 
@@ -38,6 +40,8 @@ uniform vec4 uCove;
 uniform vec4 uLava;
 uniform vec4 uHaze;
 uniform float uErupt;
+uniform vec4 uFire;
+uniform vec4 uTorch;
 uniform sampler2D uCanopy;
 
 float hash12(vec2 p) {
@@ -60,6 +64,18 @@ vec3 toonLightK(vec3 albedo, vec3 n, float occl, float sunK, float ambK) {
   return albedo * (hemi * occl * ambK + uSunColor * d * mix(0.75, 1.0, occl) * sunK);
 }
 vec3 toonLight(vec3 albedo, vec3 n, float occl) { return toonLightK(albedo, n, occl, 1.0, 1.0); }
+// Warm light from the closest fire and the held torch, strongest at night (multiply by the albedo).
+float fireOne(vec4 f, vec3 p, vec3 n) {
+  vec3 d = f.xyz - p;
+  float l = length(d);
+  return f.w * (0.35 + 0.65 * max(dot(n, d / max(l, 0.001)), 0.0)) / (1.0 + l * l * 0.09);
+}
+vec3 fireGlow(vec3 p, vec3 n) {
+  float g = 0.0;
+  if (uFire.w > 0.0) g += fireOne(uFire, p, n);
+  if (uTorch.w > 0.0) g += fireOne(uTorch, p, n);
+  return vec3(1.0, 0.58, 0.26) * g * (0.12 + 0.88 * uNight);
+}
 // How closed the leaf roof is over a ground spot (0 open sky … 1 jungle canopy).
 float canopyAt(vec2 xz) { return texture2D(uCanopy, xz / 1536.0 + 0.5).r; }
 // Sunlight under the leaves: deep shade pierced by flecks of sun that drift with the wind.
@@ -113,7 +129,7 @@ void main() {
   vec3 n = normalize(vN);
   if (!gl_FrontFacing) n = -n;
   vec3 V = normalize(cameraPosition - vWorld);
-  vec3 col = toonLight(vColor, n, 1.0);
+  vec3 col = toonLight(vColor, n, 1.0) + vColor * fireGlow(vWorld, n);
   float rim = pow(1.0 - max(dot(n, V), 0.0), 3.0);
   col += (uSunColor * 0.35 + uSkyTop * 0.1) * rim * 0.45;
   col = mix(col, vColor * 1.4, uEmissive);

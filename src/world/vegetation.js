@@ -331,7 +331,7 @@ void main() {
   // Under the canopy the light is dim and flecked; the crowns up in the sun are not.
   float cover = canopyAt(vOrigin.xz) * (1.0 - smoothstep(7.0, 17.0, vWorld.y - vOrigin.y));
   float sun = leafSun(vWorld, cover);
-  vec3 col = vegLight(albedo, n, occl, shift, sun, leafSky(cover));
+  vec3 col = vegLight(albedo, n, occl, shift, sun, leafSky(cover)) + albedo * fireGlow(vWorld, n);
   float back = pow(max(dot(-V, uLightDir), 0.0), 3.0);
   col += albedo * uSunColor * back * vLeaf * 0.55 * sun;
   float rim = pow(1.0 - max(dot(n, V), 0.0), 3.0);
@@ -420,6 +420,7 @@ export function createVegetation(items, hf, quality) {
     chunks.push({ x: cx, z: cz, y: 0, h: 0, lo: Infinity, hi: -Infinity, start: new Int32Array(typeNames.length), end: new Int32Array(typeNames.length) });
   });
   for (const type of typeNames) types[type] = { list: [], chunk: [] };
+  const where = new Map(); // plant → [type, index in its type's arrays]
   items.forEach((it, i) => { const T = types[it.type]; T.list.push(it); T.chunk.push(chunkIdx.get(keyOf[i])); });
   const ground = (x, z) => sampleHeight(hf, x, z);
   typeNames.forEach((type, ti) => {
@@ -429,6 +430,8 @@ export function createVegetation(items, hf, quality) {
     T.list = order.map((i) => T.list[i]);
     T.chunk = order.map((i) => T.chunk[i]);
     const n = T.list.length;
+    T.hidden = new Uint8Array(n);
+    T.list.forEach((it, i) => where.set(it, [type, i]));
     T.mat = new Float32Array(n * 16);
     T.col = new Float32Array(n * 3);
     T.xz = new Float32Array(n * 2);
@@ -481,6 +484,7 @@ export function createVegetation(items, hf, quality) {
   for (const type of typeNames) maxCull = Math.max(maxCull, FLORA[type].cull);
 
   let lodMul = quality.lodMul || 1, timer = 0;
+  const crowns = {};
   const last = { x: 1e9, y: 0, z: 1e9, dir: new THREE.Vector3() };
   const frustum = new THREE.Frustum(), pm = new THREE.Matrix4(), dir = new THREE.Vector3();
   const stats = { instances: 0, tris: 0, chunks: 0, refreshes: 0 };
@@ -529,6 +533,7 @@ export function createVegetation(items, hf, quality) {
         const c = chunks[v.i];
         if (v.d - CHUNK * 0.71 > cull) continue;
         for (let i = c.start[ti], e = c.end[ti]; i < e; i++) {
+          if (T.hidden[i]) continue;
           const dx = T.xz[i * 2] - cx, dz = T.xz[i * 2 + 1] - cz, d2 = dx * dx + dz * dz;
           if (d2 > cull2) continue;
           if (W && (dx * wedge.nLx + dz * wedge.nLz < -R || dx * wedge.nRx + dz * wedge.nRz < -R)) continue;
@@ -564,6 +569,45 @@ export function createVegetation(items, hf, quality) {
     group,
     stats,
     setQuality(qq) { lodMul = qq.lodMul || 1; last.x = 1e9; setCardFade(); },
+    /** Hide a plant (a tree that was cut down) or show it again. */
+    setHidden(it, on) {
+      const w = where.get(it);
+      if (!w) return;
+      types[w[0]].hidden[w[1]] = on ? 1 : 0;
+      last.x = 1e9;
+    },
+    /** Where a plant's fruit hangs, in its own space at scale 1: the centre of its crown and its top. */
+    crown(type) {
+      if (crowns[type]) return crowns[type];
+      const p = geos[type].hi.attributes.position;
+      let top = 0;
+      for (let i = 0; i < p.count; i++) top = Math.max(top, p.getY(i));
+      let x = 0, z = 0, k = 0;
+      for (let i = 0; i < p.count; i++) if (p.getY(i) > top * 0.8) { x += p.getX(i); z += p.getZ(i); k++; }
+      return (crowns[type] = { x: k ? x / k : 0, z: k ? z / k : 0, top });
+    },
+    /**
+     * One plant drawn on its own with the island's materials (a tree falling): returns
+     * {group, set(matrix4)} — the matrix places it in the world.
+     */
+    single(it) {
+      const T = types[it.type], g = new THREE.Group(), w = where.get(it);
+      const one = (geo, material) => {
+        const m = new THREE.InstancedMesh(geo, material, 1);
+        m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(T.col.subarray(w[1] * 3, w[1] * 3 + 3)), 3);
+        m.frustumCulled = false;
+        g.add(m);
+        return m;
+      };
+      const meshes = [one(geos[it.type].hi, T.hi.material)];
+      if (T.cards) { const c = one(geos[it.type].cards, T.cards.material); c.renderOrder = 1; meshes.push(c); }
+      const base = new THREE.Matrix4().fromArray(T.mat, w[1] * 16);
+      return {
+        group: g,
+        base,
+        set(m) { for (const x of meshes) { x.setMatrixAt(0, m); x.instanceMatrix.needsUpdate = true; } },
+      };
+    },
     /** camera: a THREE camera (its frustum culls the chunks), or a position (no culling). */
     update(dt, camera) {
       const isCam = !!camera.isCamera, p = isCam ? camera.position : camera;
@@ -638,7 +682,7 @@ varying float vCover;
 void main() {
   vec3 V = normalize(cameraPosition - vWorld);
   float sun = leafSun(vWorld, vCover);
-  vec3 col = toonLightK(vColor, normalize(vN), 1.0, sun, leafSky(vCover));
+  vec3 col = toonLightK(vColor, normalize(vN), 1.0, sun, leafSky(vCover)) + vColor * fireGlow(vWorld, normalize(vN));
   col += vColor * uSunColor * pow(max(dot(-V, uLightDir), 0.0), 3.0) * 0.4 * sun;
   gl_FragColor = vec4(applyFog(col, length(vWorld - cameraPosition)), 1.0);
 }`;
@@ -666,6 +710,23 @@ export function makeGrassMask(hf, res = 257) {
   tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
   return tex;
+}
+
+/** Clear the grass around a building (the mask is coarse: a little yard is cleared with it). */
+export function clearGrass(tex, size, x, z, r) {
+  const res = tex.image.width, data = tex.image.data, step = size / (res - 1), half = size / 2;
+  const i0 = Math.max(0, Math.floor((x - r + half) / step) - 1), i1 = Math.min(res - 1, Math.ceil((x + r + half) / step) + 1);
+  const j0 = Math.max(0, Math.floor((z - r + half) / step) - 1), j1 = Math.min(res - 1, Math.ceil((z + r + half) / step) + 1);
+  let changed = false;
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const d = Math.hypot(-half + i * step - x, -half + j * step - z);
+    if (d > r + step * 0.5) continue;
+    const k = (j * res + i) * 4;
+    const keep = Math.min(1, Math.max(0, (d - r) / (step * 0.5) + 0.5));
+    const v = Math.round(data[k] * keep);
+    if (v !== data[k]) { data[k] = v; changed = true; }
+  }
+  if (changed) tex.needsUpdate = true;
 }
 
 function bladeCluster() {
