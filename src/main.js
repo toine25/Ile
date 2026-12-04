@@ -27,12 +27,13 @@ import { createJournal } from './ui/journal.js';
 import { createInventory } from './game/inventory.js';
 import { createSurvival } from './game/survival.js';
 import { BUILDINGS } from './game/build.js';
+import { GOURD } from './game/items.js';
 import { createPlay, distToBuilding } from './game/play.js';
 import { createHunting } from './game/hunting.js';
 import { createResources, CHOP } from './world/resources.js';
 import { createStructures, createGhost } from './world/structures.js';
 import { createFire } from './world/fire.js';
-import { createNeeds, createActionButton, createBagButton, createGains, createVeil, createBuildBar, createBag, createAim } from './ui/camp.js';
+import { createNeeds, createActionButton, createBagButton, createGains, createVeil, createBuildBar, createBag, createAim, createHotbar } from './ui/camp.js';
 
 THREE.ColorManagement.enabled = false;
 
@@ -223,6 +224,12 @@ async function init() {
     else if (e.code === 'Escape') { setMap(false); journal.hide(); bag.hide(); play.placeCancel(); }
     else if (state !== 'play') return;
     else if (e.code === 'KeyE') { if (!play.placing) play.press(); }
+    else if (/^Digit[0-9]$/.test(e.code) && state === 'play') {
+      // 1 = free hands, 2… = the bar's slots; 0 = free hands too.
+      const n = Number(e.code.slice(5)), list = play.bar();
+      if (n === 0 || n === 1) play.select(null); else if (list[n - 1] !== undefined) play.select(list[n - 1]);
+      refreshBar();
+    }
     else if (e.code === 'KeyB' || e.code === 'KeyI') toggleBag();
     else if (e.code === 'KeyR' && play.placing) play.placeTurn();
     else if (e.code === 'Enter' && play.placing) placeOk();
@@ -253,6 +260,7 @@ async function init() {
   const hunt = createHunting({
     scene, fauna, player, inv, ground, audio, gains: (text, icon) => gains.push(text, icon), toast: say,
     look: () => [-Math.sin(follow.yaw), -Math.cos(follow.yaw)], rand: () => Math.random(),
+    hand: () => play.hand,
   });
   const play = createPlay({
     player, model, day, inv, surv, res, structs, colliders, ground, water: landmarks.water,
@@ -274,6 +282,21 @@ async function init() {
     hunt, fauna,
   }, saved ? saved.hands : {});
   const aimUi = createAim(hud);
+  // The bar at the bottom: what is in hand decides what the action button does.
+  const hotbar = createHotbar(hud, (id) => { if (state !== 'play') return; play.select(id); audio.sfx('ui'); refreshBar(); });
+  function refreshBar() {
+    const badges = {}, off = {};
+    if (inv.count('arc')) { badges.arc = String(inv.count('fleche')); off.arc = !inv.count('fleche'); }
+    if (inv.count('gourde')) badges.gourde = `${play.gourd}/${GOURD.sips}`;
+    if (hunt.spearOut) off.lance = true;
+    hotbar.set(play.bar(), play.hand, badges, off, play.suggest);
+  }
+  let barOwned = new Set(play.bar());
+  inv.onChange(() => {
+    const now = play.bar();
+    for (const id of now) if (id && !barOwned.has(id)) setTimeout(() => hotbar.flash(id), 50);
+    barOwned = new Set(now);
+  });
   const aimV = new THREE.Vector3();
   const needs = createNeeds(hud, () => openBag('sac'));
   const actBtn = createActionButton(hud, () => { if (!play.placing) play.press(); });
@@ -454,8 +477,8 @@ async function init() {
     if (erupt.started) audio.sfx('eruption', { power: Math.min(1, Math.max(0.12, 1.15 - erupt.dist / 650)) });
     fauna.update(dt, t, player.pos, day.tod);
     if (free.track) {
-      // Test helper: keep the camera on the nearest animal of one species.
-      let best = null, bd = Infinity;
+      // Test helper: keep the camera on the nearest animal of one species (or on the explorer).
+      let best = free.track.id === 'player' ? { x: player.pos[0], y: player.pos[1], z: player.pos[2] } : null, bd = best ? -1 : Infinity;
       for (const a of fauna.targets()) {
         if (a.id !== free.track.id) continue;
         const d = (a.x - camera.position.x) ** 2 + (a.z - camera.position.z) ** 2;
@@ -504,6 +527,7 @@ async function init() {
       if (hudT <= 0) {
         hudT = 0.12;
         needs.update(surv);
+        refreshBar();
         const W = play.work;
         if (W) {
           const p = W.kind === 'build' ? W.target.progress / BUILDINGS[W.target.type].work : 1 - (play.hp(W.target) ?? CHOP[W.target.type].hp) / CHOP[W.target.type].hp;

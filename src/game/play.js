@@ -10,10 +10,20 @@ import { BUILDINGS, canPlace, lockReason, PIER } from './build.js';
 import { FRUIT, CHOP } from '../world/resources.js';
 
 export const REACH = 1.8;
-/** Everyday gathering, which an animal in the aim takes the button from. */
-const GATHER = new Set(['pickup', 'fruit', 'chop', 'drink']);
 const NIGHT = (tod) => tod > 0.8 || tod < 0.22;
 const lower = (s) => s.charAt(0).toLowerCase() + s.slice(1);
+
+/**
+ * The bar at the bottom: what can be taken in hand (null = free hands, always first). The thing in
+ * hand decides what the action button does:
+ * - free hands: pick up, gather fruit, drink, pick up a crab, build what needs no tool;
+ * - hache: cut; marteau: build anything; couteau: butcher; gourde: fill it at fresh water, or sip;
+ * - lance, arc: hunt (see hunt.js); torche: light the way;
+ * - whatever is in hand: sleep, sit, grill at the campfire, harvest the garden.
+ */
+export const HOTBAR = ['hache', 'marteau', 'couteau', 'lance', 'arc', 'torche', 'gourde'];
+/** The prop shown in hand for each (see player/model.js). */
+export const HAND_PROP = { hache: 'axe', marteau: 'hammer', couteau: 'knife', lance: 'spear', arc: 'bow', torche: 'torch', gourde: 'gourd' };
 
 /** Distance from (x, z) to a building's body: to its deck for a pier, to its rim otherwise. */
 export function distToBuilding(s, x, z) {
@@ -35,12 +45,13 @@ export function distToBuilding(s, x, z) {
 export const rawCount = (inv) => Object.keys(COOK).reduce((n, id) => n + inv.count(id), 0);
 
 /**
- * The best thing to do from (x, z) facing yaw: {kind, label, icon, target} or null.
- * c: {x, z, yaw, tod, now, pickups, plants, plantR(it), fruit(it), cut(it), hasAxe, water: [{x, z, r}],
- *     structures, thirsty, tired, gourdLow, carcasses?: [{id, x, z}], knife?, raw?}
+ * The best thing to do from (x, z) facing yaw with `hand` in hand: {kind, label, icon, target} or null.
+ * c: {x, z, yaw, tod, now, hand (null = free hands), pickups, plants, plantR(it), fruit(it), cut(it),
+ *     water: [{x, z, r}], structures, thirsty, tired, gourdLow, carcasses?: [{id, x, z}], raw?}
  */
 export function findAction(c) {
   const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
+  const hand = c.hand || null, bare = hand === null;
   let best = null;
   const offer = (a, d, tx, tz, bias) => {
     const dx = tx - c.x, dz = tz - c.z, l = Math.hypot(dx, dz);
@@ -48,48 +59,74 @@ export function findAction(c) {
     const score = Math.max(0, d) + bias + (1 - facing) * 0.35;
     if (!best || score < best.score) best = { ...a, score };
   };
-  for (const p of c.pickups) {
-    const d = Math.hypot(p.x - c.x, p.z - c.z);
-    if (d < REACH) offer({ kind: 'pickup', target: p, label: `Ramasser : ${lower(ITEMS[p.item].name)}`, icon: ITEMS[p.item].icon }, d, p.x, p.z, 0);
-  }
-  for (const it of c.plants) {
-    if (c.cut(it)) continue;
-    const d = Math.hypot(it.x - c.x, it.z - c.z) - c.plantR(it);
-    if (d > REACH) continue;
-    if (c.fruit(it)) {
-      const f = FRUIT[it.type];
-      offer({ kind: 'fruit', target: it, label: f.label, icon: ITEMS[f.item].icon }, d, it.x, it.z, 0.2);
-    } else if (c.hasAxe && CHOP[it.type] && !it.giant) {
-      const small = it.type === 'buisson' || it.type === 'fougere';
-      offer({ kind: 'chop', target: it, label: small ? 'Couper à la hache' : 'Abattre l’arbre', icon: '🪓' }, d, it.x, it.z, 0.6);
+  if (bare) {
+    for (const p of c.pickups) {
+      const d = Math.hypot(p.x - c.x, p.z - c.z);
+      if (d < REACH) offer({ kind: 'pickup', target: p, label: `Ramasser : ${lower(ITEMS[p.item].name)}`, icon: ITEMS[p.item].icon }, d, p.x, p.z, 0);
     }
   }
-  const wantsWater = c.thirsty || c.gourdLow;
-  const drinkLabel = c.gourdLow ? 'Boire et remplir la gourde' : 'Boire';
+  if (bare || hand === 'hache') {
+    for (const it of c.plants) {
+      if (c.cut(it)) continue;
+      const d = Math.hypot(it.x - c.x, it.z - c.z) - c.plantR(it);
+      if (d > REACH) continue;
+      if (bare && c.fruit(it)) {
+        const f = FRUIT[it.type];
+        offer({ kind: 'fruit', target: it, label: f.label, icon: ITEMS[f.item].icon }, d, it.x, it.z, 0.2);
+      } else if (hand === 'hache' && CHOP[it.type] && !it.giant) {
+        const small = it.type === 'buisson' || it.type === 'fougere';
+        offer({ kind: 'chop', target: it, label: small ? 'Couper à la hache' : 'Abattre l’arbre', icon: '🪓' }, d, it.x, it.z, 0.6);
+      }
+    }
+  }
+  // Fresh water: drink with bare hands, fill the gourd when it is in hand.
+  const fill = hand === 'gourde' && c.gourdLow;
+  const wantsWater = (bare && c.thirsty) || (hand === 'gourde' && (c.gourdLow || c.thirsty));
+  const drinkLabel = fill ? 'Remplir la gourde' : 'Boire';
   if (wantsWater) {
     for (const w of c.water) {
       const d = Math.hypot(w.x - c.x, w.z - c.z) - w.r;
-      if (d < 0.6) offer({ kind: 'drink', target: w, label: drinkLabel, icon: '💧' }, d, w.x, w.z, 0.3);
+      if (d < 0.6) offer({ kind: 'drink', target: w, label: drinkLabel, icon: fill ? '🧉' : '💧' }, d, w.x, w.z, 0.3);
     }
   }
   for (const k of c.carcasses || []) {
     const d = Math.hypot(k.x - c.x, k.z - c.z) - (k.id === 'gazelle' ? 0.5 : 0.1);
     if (d > REACH) continue;
-    if (k.id === 'crabe') offer({ kind: 'collect', target: k, label: 'Ramasser le crabe', icon: ITEMS.crabe.icon }, d, k.x, k.z, 0);
-    else offer({ kind: 'skin', target: k, label: c.knife ? 'Dépecer la gazelle' : 'Dépecer (il faut un couteau)', icon: '🔪' }, d, k.x, k.z, 0);
+    if (k.id === 'crabe' && bare) offer({ kind: 'collect', target: k, label: 'Ramasser le crabe', icon: ITEMS.crabe.icon }, d, k.x, k.z, 0);
+    else if (k.id === 'gazelle' && hand === 'couteau') offer({ kind: 'skin', target: k, label: 'Dépecer la gazelle', icon: '🔪' }, d, k.x, k.z, 0);
   }
   for (const s of c.structures) {
     const b = BUILDINGS[s.type], d = distToBuilding(s, c.x, c.z);
     if (d > 1.6) continue;
-    if (!s.done) { offer({ kind: 'build', target: s, label: `Construire : ${lower(b.name)}`, icon: '🔨' }, d, s.x, s.z, -0.3); continue; }
+    if (!s.done) {
+      if (hand === 'marteau' || (bare && !b.tool)) offer({ kind: 'build', target: s, label: `Construire : ${lower(b.name)}`, icon: '🔨' }, d, s.x, s.z, -0.3);
+      continue;
+    }
     if (b.shelter && (NIGHT(c.tod) || c.tired)) offer({ kind: 'sleep', target: s, label: NIGHT(c.tod) ? 'Dormir jusqu’au matin' : 'Faire une sieste', icon: '🌙' }, d, s.x, s.z, 0.4);
     if (b.seat) offer({ kind: 'sit', target: s, label: b.fire ? 'S’asseoir près du feu' : 'S’asseoir sur le banc', icon: b.fire ? '🔥' : '🪑' }, d, s.x, s.z, 0.9);
     if (b.fire && b.seat && c.raw > 0) offer({ kind: 'cook', target: s, label: `Faire griller (${c.raw})`, icon: '🍖' }, d, s.x, s.z, 0.2);
     if (b.garden && c.now - (s.harvest ?? 0) >= 1) offer({ kind: 'harvest', target: s, label: 'Récolter les patates douces', icon: '🍠' }, d, s.x, s.z, 0.1);
-    if (b.water && wantsWater) offer({ kind: 'drink', target: s, label: drinkLabel, icon: '💧' }, d, s.x, s.z, 0.3);
+    if (b.water && wantsWater) offer({ kind: 'drink', target: s, label: drinkLabel, icon: fill ? '🧉' : '💧' }, d, s.x, s.z, 0.3);
   }
   if (best) delete best.score;
   return best;
+}
+
+// Offered whatever is in hand: they say nothing about which slot to take.
+const ANY_HAND = new Set(['sleep', 'sit', 'cook', 'harvest']);
+/**
+ * When what is in hand offers nothing here: the other slot of the bar that would (null: free hands,
+ * or the knife by a carcass, the hammer by a site). undefined when none would. owned: ids in the bar.
+ */
+export function suggestHand(c, owned, mine = findAction(c)) {
+  const cur = c.hand || null;
+  if (mine && !ANY_HAND.has(mine.kind)) return undefined;
+  for (const h of [null, 'couteau', 'marteau']) {
+    if (h === cur || (h && !owned.includes(h))) continue;
+    const a = findAction({ ...c, hand: h });
+    if (a && !ANY_HAND.has(a.kind)) return h;
+  }
+  return undefined;
 }
 
 /** Where a new building goes while placing it: a little in front of the explorer, turned to face them. */
@@ -120,7 +157,9 @@ export function createPlay(w, saved = {}) {
     lockUntil: 0,      // until then (performance.now ms) the explorer cannot act: sleeping, fainting
     lowSaid: { faim: false, soif: false, energie: false },
     sitting: null,     // the seat in use
-    torchWanted: false,
+    hand: HOTBAR.includes(saved.hand) && inv.count(saved.hand) > 0 ? saved.hand : null, // in hand (null: free hands)
+    nightSaid: false,
+    suggest: undefined, // the bar slot that would offer something here (null: free hands)
   };
   const clock = () => performance.now();
   const locked = () => clock() < st.lockUntil;
@@ -175,15 +214,18 @@ export function createPlay(w, saved = {}) {
       case 'build':
         faceTo(t.x, t.z);
         st.work = { kind: 'build', target: t, stop: false };
-        gesture('build', hasTool('marteau') ? 'hammer' : null, null);
+        gesture('build', st.hand === 'marteau' ? 'hammer' : null, null);
         break;
       case 'drink':
         faceTo(t.x, t.z);
         gesture('drink', null, () => {
           surv.drink(DRINK);
-          if (hasTool('gourde') && st.gourd < GOURD.sips) { st.gourd = GOURD.sips; w.gains('Gourde remplie', '🧉'); }
+          if (st.hand === 'gourde' && st.gourd < GOURD.sips) { st.gourd = GOURD.sips; w.gains('Gourde remplie', '🧉'); }
           else w.gains('Fraîche !', '💧');
         });
+        break;
+      case 'sip':
+        sip();
         break;
       case 'sit':
         if (BUILDINGS[t.type].fire) { faceTo(t.x, t.z); model.hold(null); model.act('sit'); }
@@ -217,7 +259,6 @@ export function createPlay(w, saved = {}) {
         break;
       }
       case 'skin':
-        if (!hasTool('couteau')) { w.toast('Il te faut un couteau :', '🔪', 'fabrique-le dans ton sac'); return; }
         faceTo(t.x, t.z);
         gesture('skin', 'knife', () => {
           if (t.o.state !== 'dead') return;
@@ -320,7 +361,7 @@ export function createPlay(w, saved = {}) {
     w.toast('Fabriqué :', ITEMS[id].icon, t.gives ? `${t.gives} ${lower(ITEMS[id].name)}` : ITEMS[id].name);
     if ((id === 'arc' || id === 'lance') && !st.huntTip) {
       st.huntTip = true;
-      setTimeout(() => w.toast('Pour chasser :', '🎯', 'tourne la vue vers un animal à portée, puis touche le bouton'), 2700);
+      setTimeout(() => w.toast('Pour chasser :', '🎯', `prends ${id === 'arc' ? 'l’arc' : 'la lance'} dans la barre du bas, puis tourne la vue vers un animal`), 2700);
     }
     w.save();
     return true;
@@ -442,27 +483,38 @@ export function createPlay(w, saved = {}) {
     st.findT -= dt;
     if (st.findT <= 0) {
       st.findT = 0.15;
-      const near = st.placing || locked() || player.mode !== 'walk' ? null : findAction({
-        x: player.pos[0], z: player.pos[2], yaw: player.yaw, tod: day.tod, now: now(),
+      const c = st.placing || locked() || player.mode !== 'walk' ? null : {
+        x: player.pos[0], z: player.pos[2], yaw: player.yaw, tod: day.tod, now: now(), hand: st.hand,
         pickups: res.pickups, plants: res.plants, plantR, fruit: (it) => res.hasFruit(it, now()), cut: res.isCut,
-        hasAxe: hasTool('hache'), water: w.water, structures: structs.list,
+        water: w.water, structures: structs.list,
         thirsty: surv.soif < 0.97 || !surv.enabled, tired: surv.enabled && surv.energie < 0.5,
-        gourdLow: hasTool('gourde') && st.gourd < GOURD.sips,
-        carcasses: w.fauna ? w.fauna.carcasses() : [], knife: hasTool('couteau'), raw: rawCount(inv),
-      });
-      // Game in the aim wins over everyday gathering (turn away to pick things up), not over the rest.
+        gourdLow: st.gourd < GOURD.sips,
+        carcasses: w.fauna ? w.fauna.carcasses() : [], raw: rawCount(inv),
+      };
+      const near = c ? findAction(c) : null;
+      // A weapon in hand: the animal in the aim first. The gourd in hand, away from water: a sip.
       const A = hunt && free ? hunt.aim : null;
       const shoot = A ? { kind: 'shoot', target: A, label: WEAPONS[A.weapon].label, icon: WEAPONS[A.weapon].icon } : null;
-      st.action = shoot && (!near || GATHER.has(near.kind)) ? shoot : near;
+      const sipNow = !near && free && st.hand === 'gourde' && st.gourd > 0 ? { kind: 'sip', label: `Boire une gorgée (${st.gourd}/${GOURD.sips})`, icon: '🧉' } : null;
+      st.action = shoot || near || sipNow;
+      // Nothing to do with this in hand, but another slot would: that slot glows in the bar.
+      st.suggest = c && !shoot && !sipNow ? suggestHand(c, HOTBAR.filter(hasTool), near) : undefined;
     }
     updatePlacing();
-    // The torch: in hand at night when there is one in the bag and the hands are free.
-    const dark = day.tod > 0.78 || day.tod < 0.24;
-    st.torchWanted = dark && hasTool('torche') && player.mode !== 'swim';
+    // What is in hand shows in the hand (nothing while swimming, nor the spear while it is away).
+    if (st.hand && !inv.count(st.hand)) st.hand = null;
     if (!model.busy && !st.work) {
-      const want = st.torchWanted ? 'torch' : null;
+      const away = st.hand === 'lance' && hunt && hunt.spearOut;
+      const want = st.hand && !away && player.mode !== 'swim' ? HAND_PROP[st.hand] : null;
       if (model.held !== want) model.hold(want);
     }
+    // Nightfall with a torch in the bag but not in hand: say where it is, once a night.
+    const dark = day.tod > 0.78 || day.tod < 0.24;
+    if (dark && hasTool('torche') && st.hand !== 'torche' && !st.nightSaid && !locked()) {
+      st.nightSaid = true;
+      w.toast('La nuit tombe :', '🔥', 'prends ta torche dans la barre du bas');
+    }
+    if (!dark) st.nightSaid = false;
   }
 
   return {
@@ -475,6 +527,23 @@ export function createPlay(w, saved = {}) {
     get gourd() { return st.gourd; },
     get shelter() { return st.shelter; },
     get torchLit() { return model.held === 'torch'; },
+    /** What is in hand (null: free hands), and the things the bar offers right now. */
+    get hand() { return st.hand; },
+    /** The slot that would offer something here when the hand offers nothing (null: free hands), or undefined. */
+    get suggest() { return st.suggest; },
+    bar() { return [null, ...HOTBAR.filter((id) => inv.count(id) > 0)]; },
+    /** Take something in hand from the bar; the same again puts it away. Stops cutting or hammering. */
+    select(id) {
+      if (locked() || st.placing) return st.hand;
+      const next = id === st.hand || id === null ? null : inv.count(id) > 0 && HOTBAR.includes(id) ? id : st.hand;
+      if (next === st.hand && id !== st.hand) return st.hand;
+      if (st.work) { st.work.stop = true; st.work = null; model.cancel(); }
+      if (hunt) hunt.unlock();
+      st.hand = next;
+      st.findT = 0;
+      if (st.hand === 'arc' && !inv.count('fleche')) w.toast('Pas de flèches :', '🪶', 'fabrique-en dans ton sac');
+      return st.hand;
+    },
     /** The action button was pressed: do what it offers, or stop the current work. */
     press() {
       if (st.work) { st.work.stop = true; model.cancel(); st.work = null; return; }
@@ -487,6 +556,6 @@ export function createPlay(w, saved = {}) {
     eat, sip, craft, craftLock, canBuild,
     placeStart, placeTurn, placeCancel, placeConfirm,
     faint,
-    toJSON() { return { gourd: st.gourd, shelter: st.shelter }; },
+    toJSON() { return { gourd: st.gourd, shelter: st.shelter, hand: st.hand }; },
   };
 }

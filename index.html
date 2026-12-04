@@ -139,6 +139,22 @@ body { touch-action: none; -webkit-user-select: none; user-select: none; -webkit
   background: conic-gradient(#2f9a7f var(--p, 0%), transparent 0); -webkit-mask: radial-gradient(circle, transparent 38px, #000 39px); mask: radial-gradient(circle, transparent 38px, #000 39px); }
 #bBag { right: calc(32px + var(--sr)); bottom: calc(114px + var(--sb)); width: 58px; height: 58px; }
 #bBag .bgi { font-size: 27px; line-height: 1; }
+#hotbar { position: absolute; left: calc(150px + var(--sl)); right: calc(206px + var(--sr)); bottom: calc(10px + var(--sb)); display: flex; justify-content: center; gap: 5px; pointer-events: none; }
+.hslot { position: relative; pointer-events: auto; touch-action: none; width: var(--slot, 44px); height: var(--slot, 44px); border-radius: 12px; box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center; background: rgba(20,40,50,.38); border: 2px solid rgba(255,255,255,.4);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); transition: transform .15s, background .15s, border-color .15s; }
+.hslot .hi { font-size: calc(var(--slot, 44px) * .52); line-height: 1; filter: drop-shadow(0 1px 1px rgba(0,0,0,.35)); }
+.hslot.on { background: rgba(255,250,238,.92); border-color: #ffcf5a; transform: translateY(-4px); box-shadow: 0 4px 12px rgba(0,30,50,.3); }
+.hslot.off .hi { opacity: .35; }
+.hslot .hb { position: absolute; right: -4px; bottom: -4px; min-width: 16px; height: 16px; padding: 0 3px; box-sizing: border-box; border-radius: 8px; background: #2f9a7f; color: #fff;
+  font: 700 10px/16px system-ui, sans-serif; text-align: center; font-style: normal; }
+.hslot.new { animation: hnew 1.2s ease-out 2; }
+.hslot.hint { border-color: #ffcf5a; animation: hhint 1.4s ease-in-out infinite; }
+@keyframes hhint { 0%, 100% { transform: none; box-shadow: 0 0 0 0 rgba(255,207,90,.0); } 50% { transform: translateY(-3px); box-shadow: 0 0 10px 2px rgba(255,207,90,.75); } }
+@keyframes hnew { 0% { box-shadow: 0 0 0 0 rgba(255,207,90,.9); } 100% { box-shadow: 0 0 0 12px rgba(255,207,90,0); } }
+#hud.hasbar #hint { bottom: calc(66px + var(--sb)); }
+#hud.placing #hotbar { opacity: 0; pointer-events: none; }
+#hud.placing .hslot { pointer-events: none; }
 #aim { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; opacity: 0; transition: opacity .2s; z-index: 1; }
 #aim.on { opacity: 1; }
 #aim .ar { position: absolute; left: -23px; top: -23px; width: 46px; height: 46px; border-radius: 50%; box-sizing: border-box;

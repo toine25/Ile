@@ -66,6 +66,55 @@ export function createActionButton(root, onPress) {
   };
 }
 
+/**
+ * The bar at the bottom: free hands, then the tools and weapons owned. Tap one to take it in hand,
+ * tap it again to put it away. set(list, active, badges) redraws only when something changed.
+ */
+export function createHotbar(root, onPick) {
+  const bar = el('div', 'fade');
+  bar.id = 'hotbar';
+  root.appendChild(bar);
+  let key = '', slots = [], lastW = -1;
+  const fit = (n) => {
+    // Fit between the joystick's corner and the action button, at most 46 px a slot.
+    const w = root.clientWidth || 700, room = w - 150 - 206, gap = 5;
+    const s = Math.max(34, Math.min(46, Math.floor((room - gap * (n - 1)) / n)));
+    bar.style.setProperty('--slot', `${s}px`);
+  };
+  return {
+    /** list: [null | id], active: id or null, badges: {id: text}, off: {id: true} (greyed), hint: the slot that glows (undefined: none). */
+    set(list, active, badges = {}, off = {}, hint = undefined) {
+      const k = list.map((id) => `${id}:${badges[id] || ''}:${off[id] ? 1 : 0}`).join('|') + '#' + active + '#' + hint + '#' + (root.clientWidth || 0);
+      if (k === key) return;
+      const rebuild = list.length !== slots.length || list.some((id, i) => slots[i].id !== id);
+      key = k;
+      root.classList.toggle('hasbar', list.length > 1);
+      if (rebuild) {
+        bar.innerHTML = '';
+        slots = list.map((id) => {
+          const d = el('div', 'hslot', `<span class="hi">${id ? ITEMS[id].icon : '✋'}</span><i class="hb"></i>`);
+          d.setAttribute('aria-label', id ? ITEMS[id].name : 'Mains libres');
+          tapOn(d, () => onPick(id));
+          bar.appendChild(d);
+          return { id, d, b: d.querySelector('.hb') };
+        });
+      }
+      if (rebuild || root.clientWidth !== lastW) { lastW = root.clientWidth; fit(list.length); }
+      for (const sl of slots) {
+        sl.d.classList.toggle('on', sl.id === active);
+        sl.d.classList.toggle('off', !!off[sl.id]);
+        sl.d.classList.toggle('hint', hint !== undefined && sl.id === hint && sl.id !== active);
+        const t = badges[sl.id] || '';
+        if (sl.b.textContent !== t) sl.b.textContent = t;
+        sl.b.style.display = t ? '' : 'none';
+      }
+      bar.style.display = list.length > 1 ? '' : 'none';
+    },
+    /** A short glow on a slot (a new tool just made). */
+    flash(id) { const sl = slots.find((x) => x.id === id); if (sl) { sl.d.classList.remove('new'); void sl.d.offsetWidth; sl.d.classList.add('new'); } },
+  };
+}
+
 /** The hunting reticle over the animal in the aim: green when the shot is easy, orange, then red. */
 export function createAim(root) {
   const a = el('div', '', '<i class="ar"></i><b class="ad"></b>');

@@ -27,6 +27,11 @@ const PROPS = {
     paint(new THREE.CylinderGeometry(0.04, 0.03, 0.08, 7).translate(0, 0.36, 0), 0x3d2b1c),
   ]),
   wood: () => paint(new THREE.CylinderGeometry(0.045, 0.05, 0.6, 7).rotateZ(Math.PI / 2).translate(0, -0.05, 0.05), 0x9a6b40),
+  gourd: () => merge([
+    paint(new THREE.SphereGeometry(0.07, 9, 7).scale(1, 1.15, 1).translate(0, -0.1, 0.04), 0xb88a4a),
+    paint(new THREE.SphereGeometry(0.045, 8, 6).translate(0, 0.0, 0.04), 0xc29652),
+    paint(new THREE.CylinderGeometry(0.014, 0.016, 0.04, 6).translate(0, 0.05, 0.04), 0x6e4a2c),
+  ]),
   knife: () => merge([
     paint(new THREE.CylinderGeometry(0.016, 0.018, 0.12, 6).translate(0, -0.02, 0), 0x6e4a2c),
     paint(new THREE.BoxGeometry(0.012, 0.15, 0.036).translate(0, -0.15, 0.008), 0x8d8f93),
@@ -105,20 +110,24 @@ export function createPlayerModel() {
     group.updateMatrixWorld(true);
     group.worldToLocal(rig.byName.handL.getWorldPosition(vL));
     group.worldToLocal(rig.byName.handR.getWorldPosition(vR));
+    const gesture = anim.busy ? anim.action : null;
     if (free.bow) {
-      // The grip sits in the left fist, the limbs upright; the string runs to the right hand while it draws.
+      // The grip sits in the left fist, the limbs upright; the string runs to the right hand while it
+      // draws. Carried, the bow hangs along the left leg, its top leaning forward.
+      const drawing = gesture === 'shoot' && !free.loosed;
       const g = vA.copy(vL).add(vD.set(0, -0.06, 0.04));
       free.bow.position.copy(g);
-      free.bow.rotation.set(0, 0, -0.12);
+      if (gesture === 'shoot') free.bow.rotation.set(0, 0, -0.12);
+      else free.bow.rotation.set(0.3, 0, 0.06);
       free.bow.updateMatrix();
       const top = vB.set(0, BOW_H, -0.17).applyEuler(free.bow.rotation).add(g);
       const bot = new THREE.Vector3(0, -BOW_H, -0.17).applyEuler(free.bow.rotation).add(g);
-      const pull = !free.loosed && vR.distanceTo(g) < 0.8 && vR.z < g.z - 0.1;
+      const pull = drawing && vR.distanceTo(g) < 0.8 && vR.z < g.z - 0.1;
       const nock = pull ? vR : vD.addVectors(top, bot).multiplyScalar(0.5);
       segment(free.string[0], top, nock.clone());
       segment(free.string[1], bot, nock.clone());
-      free.arrow.visible = !free.loosed;
-      if (!free.loosed) {
+      free.arrow.visible = drawing;
+      if (drawing) {
         // Nocked at the right hand, resting on the bow hand.
         free.arrow.position.copy(vR).addScaledVector(vD.subVectors(g, vR).normalize(), 0.62);
         free.arrow.quaternion.setFromUnitVectors(Zf, vD);
@@ -126,9 +135,16 @@ export function createPlayerModel() {
     }
     if (free.spear) {
       free.spear.visible = !free.loosed;
-      // Gripped in the right hand, pointing where the explorer looks, a little upward.
-      free.spear.position.copy(vR);
-      free.spear.quaternion.setFromUnitVectors(Zf, vD.set(0, 0.28, 1).normalize());
+      if (gesture === 'throw') {
+        // Gripped in the right hand, pointing where the explorer looks, a little upward.
+        free.spear.position.copy(vR);
+        free.spear.quaternion.setFromUnitVectors(Zf, vD.set(0, 0.28, 1).normalize());
+      } else {
+        // Carried like a staff, the point high and forward, the butt clear of the ground.
+        vD.set(-0.08, 0.88, 0.46).normalize();
+        free.spear.quaternion.setFromUnitVectors(Zf, vD);
+        free.spear.position.copy(vR).addScaledVector(vD, 0.32);
+      }
     }
     if (free.skewer) {
       free.skewer.position.copy(vR);
@@ -163,8 +179,10 @@ export function createPlayerModel() {
     get action() { return anim.action; },
     get events() { return anim.events; },
     get wet() { return anim.wet; },
-    /** Put an object in hand ('axe', 'hammer', 'fruit', 'coconut', 'torch', 'wood', 'knife', 'bow', 'spear', 'skewer') or null. */
+    /** Put an object in hand ('axe', 'hammer', 'fruit', 'coconut', 'torch', 'wood', 'knife', 'gourd', 'bow', 'spear', 'skewer') or null. */
     hold(name) {
+      // The same two-handed thing again (a new shot): just ready it.
+      if (name && FREE[name] && free.name === name) { free.loosed = false; return; }
       if (held) { holder.remove(held); held.geometry.dispose(); held = null; }
       if (free.name) clearFree();
       if (name && FREE[name]) { setFree(name); return; }

@@ -3,7 +3,7 @@ import { ITEMS, TOOLS, GOURD, isFood } from '../src/game/items.js';
 import { createInventory, STACK } from '../src/game/inventory.js';
 import { createSurvival, RATES, FAINT_AFTER, LOW } from '../src/game/survival.js';
 import { BUILDINGS, BUILD_ORDER, PIER, lockReason, canPlace, footprint } from '../src/game/build.js';
-import { findAction, placementFor, distToBuilding, REACH } from '../src/game/play.js';
+import { findAction, suggestHand, placementFor, distToBuilding, REACH } from '../src/game/play.js';
 import { pickupsInCell, FRUIT, CHOP, TOO_BIG, PICKUP_CELL, bearsFruit, plantKey } from '../src/world/resources.js';
 import { partsOf, localFloor, toWorld, toLocal, createStructures } from '../src/world/structures.js';
 import { createDayCycle } from '../src/game/daycycle.js';
@@ -226,39 +226,49 @@ describe('what lies on the ground', () => {
 describe('the action button', () => {
   const base = {
     x: 0, z: 0, yaw: 0, tod: 0.5, now: 2, pickups: [], plants: [], plantR: () => 0.4,
-    fruit: () => false, cut: () => false, hasAxe: false, water: [], structures: [], thirsty: true, tired: false, gourdLow: false,
+    fruit: () => false, cut: () => false, hand: null, water: [], structures: [], thirsty: true, tired: false, gourdLow: false,
   };
 
   it('offers nothing when nothing is near', () => {
     expect(findAction(base)).toBe(null);
   });
 
-  it('picks up what lies within reach, the closest first', () => {
-    const a = findAction({ ...base, pickups: [{ id: 'a', item: 'pierre', x: 1.5, z: 0 }, { id: 'b', item: 'branche', x: 0, z: 0.8 }, { id: 'c', item: 'fibre', x: 5, z: 0 }] });
+  it('picks up what lies within reach, the closest first, with free hands only', () => {
+    const pickups = [{ id: 'a', item: 'pierre', x: 1.5, z: 0 }, { id: 'b', item: 'branche', x: 0, z: 0.8 }, { id: 'c', item: 'fibre', x: 5, z: 0 }];
+    const a = findAction({ ...base, pickups });
     expect(a.kind).toBe('pickup');
     expect(a.target.id).toBe('b');
     expect(a.label).toMatch(/branche/);
+    for (const hand of ['hache', 'arc', 'lance', 'torche']) expect(findAction({ ...base, pickups, hand })).toBe(null);
   });
 
-  it('gathers fruit before cutting, and cuts only with an axe', () => {
+  it('gathers fruit with free hands, cuts only with the axe in hand', () => {
     const palm = { type: 'cocotier', x: 0, z: 1.5, s: 1 };
     expect(findAction({ ...base, plants: [palm] })).toBe(null);
-    expect(findAction({ ...base, plants: [palm], hasAxe: true }).kind).toBe('chop');
-    expect(findAction({ ...base, plants: [palm], hasAxe: true, fruit: () => true }).kind).toBe('fruit');
-    expect(findAction({ ...base, plants: [{ ...palm, giant: true }], hasAxe: true })).toBe(null);
-    expect(findAction({ ...base, plants: [palm], hasAxe: true, cut: () => true })).toBe(null);
+    expect(findAction({ ...base, plants: [palm], hand: 'hache' }).kind).toBe('chop');
+    expect(findAction({ ...base, plants: [palm], fruit: () => true }).kind).toBe('fruit');
+    expect(findAction({ ...base, plants: [palm], hand: 'hache', fruit: () => true }).kind).toBe('chop');
+    expect(findAction({ ...base, plants: [palm], hand: 'marteau' })).toBe(null);
+    expect(findAction({ ...base, plants: [{ ...palm, giant: true }], hand: 'hache' })).toBe(null);
+    expect(findAction({ ...base, plants: [palm], hand: 'hache', cut: () => true })).toBe(null);
   });
 
-  it('drinks at fresh water and fills the gourd', () => {
+  it('drinks at fresh water with free hands, fills the gourd when it is in hand', () => {
     const water = [{ x: 0, z: 3, r: 2.6 }];
     expect(findAction({ ...base, water }).kind).toBe('drink');
     expect(findAction({ ...base, water, thirsty: false })).toBe(null);
-    expect(findAction({ ...base, water, thirsty: false, gourdLow: true }).label).toMatch(/gourde/);
+    expect(findAction({ ...base, water, thirsty: false, gourdLow: true })).toBe(null);
+    expect(findAction({ ...base, water, thirsty: false, gourdLow: true, hand: 'gourde' }).label).toBe('Remplir la gourde');
+    expect(findAction({ ...base, water, hand: 'arc' })).toBe(null);
   });
 
-  it('hammers an unfinished building, sleeps in a shelter at night, sits by the fire', () => {
+  it('builds with the hammer (or bare hands when no tool is needed), sleeps, sits by the fire whatever is in hand', () => {
     const site = { type: 'abri', x: 0, z: 3, rot: 0, done: false };
-    expect(findAction({ ...base, structures: [site] }).kind).toBe('build');
+    expect(findAction({ ...base, structures: [site], hand: 'marteau' }).kind).toBe('build');
+    expect(findAction({ ...base, structures: [{ ...site, type: 'feu', z: 2.4 }] }).kind).toBe('build');
+    expect(findAction({ ...base, structures: [{ ...site, type: 'cabane' }] })).toBe(null);
+    expect(findAction({ ...base, structures: [site], hand: 'arc' })).toBe(null);
+    expect(findAction({ ...base, structures: [{ ...site, done: true }], tod: 0.9, hand: 'arc' }).kind).toBe('sleep');
     const abri = { ...site, done: true };
     expect(findAction({ ...base, structures: [abri] })).toBe(null);
     expect(findAction({ ...base, structures: [abri], tod: 0.9 }).kind).toBe('sleep');
@@ -268,6 +278,25 @@ describe('the action button', () => {
     const garden = { type: 'potager', x: 0, z: 3, rot: 0, done: true, harvest: 0.5 };
     expect(findAction({ ...base, structures: [garden] }).kind).toBe('harvest');
     expect(findAction({ ...base, structures: [{ ...garden, harvest: 1.5 }] })).toBe(null);
+  });
+
+  it('points at the slot that would do something when the hand does nothing here', () => {
+    const owned = ['hache', 'marteau', 'couteau', 'arc'];
+    const pickups = [{ id: 'b', item: 'branche', x: 0, z: 0.8 }];
+    expect(suggestHand({ ...base, pickups, hand: 'arc' }, owned)).toBe(null);
+    expect(suggestHand({ ...base, pickups }, owned)).toBe(undefined); // free hands already pick it up
+    const site = { type: 'cabane', x: 0, z: 3, rot: 0, done: false };
+    expect(suggestHand({ ...base, structures: [site] }, owned)).toBe('marteau');
+    expect(suggestHand({ ...base, structures: [site] }, ['hache'])).toBe(undefined); // no hammer yet
+    const carcasses = [{ id: 'gazelle', x: 0, z: 1 }];
+    expect(suggestHand({ ...base, carcasses, hand: 'arc' }, owned)).toBe('couteau');
+    // The axe at work by a tree: no glow, whatever lies around.
+    const plants = [{ type: 'palmier', x: 0, z: 1.2 }];
+    expect(suggestHand({ ...base, plants, pickups, hand: 'hache' }, owned)).toBe(undefined);
+    // Sleeping, sitting and the like come whatever is in hand: they point at nothing.
+    const fire = { type: 'feu', x: 0, z: 2, rot: 0, done: true };
+    expect(suggestHand({ ...base, structures: [fire], hand: 'arc' }, owned)).toBe(undefined);
+    expect(suggestHand({ ...base, structures: [fire], pickups, hand: 'arc' }, owned)).toBe(null);
   });
 
   it('measures the distance to a pier along its deck', () => {

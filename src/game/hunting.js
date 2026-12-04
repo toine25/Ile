@@ -33,7 +33,7 @@ const MAX_LYING = 14;
 
 /**
  * w: {scene, fauna, player, inv, ground(x, z), audio, gains(text, icon), toast(msg, icon, name),
- * look() → [fx, fz] (where the camera looks), rand?}
+ * look() → [fx, fz] (where the camera looks), hand() → the thing in hand ('arc', 'lance'…), rand?}
  */
 export function createHunting(w) {
   const { fauna, player, inv } = w;
@@ -47,7 +47,11 @@ export function createHunting(w) {
   const st = { aim: null, locked: null, spear: null, findT: 0, outOfArrows: false };
   const tmp = new THREE.Vector3(), dir = new THREE.Vector3();
 
-  const has = () => ({ arc: inv.count('arc') > 0 && inv.count('fleche') > 0, lance: inv.count('lance') > 0 && !st.spear });
+  // Only the weapon in hand shoots (see the bar in play.js).
+  const has = () => {
+    const h = w.hand ? w.hand() : null;
+    return { arc: h === 'arc' && inv.count('arc') > 0 && inv.count('fleche') > 0, lance: h === 'lance' && inv.count('lance') > 0 && !st.spear };
+  };
   const eye = () => [player.pos[0], player.pos[1] + 1.5, player.pos[2]];
   /** Nothing but air between the explorer's eyes and the animal (terrain samples). */
   function clear(p) {
@@ -113,7 +117,7 @@ export function createHunting(w) {
       return;
     }
     w.audio.sfx('thunk');
-    w.toast('Touché :', '🎯', `${info.name} est à terre`);
+    w.toast('Touché :', '🎯', info.skin ? `${info.name} est à terre, prends le couteau pour la dépecer` : `${info.name} est à terre`);
     s.state = 'carcass'; s.t = 0;
     // Stuck in the body: kept within its girth.
     const ox = s.pos.x - e.x, oz = s.pos.z - e.z, l = Math.hypot(ox, oz), k = l > 0.3 ? 0.3 / l : 1;

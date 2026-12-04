@@ -82,18 +82,19 @@ describe('weapons, game and cooking in the bag', () => {
     expect(rawCount(inv)).toBe(3);
   });
 
-  const base = { x: 0, z: 0, yaw: 0, tod: 0.5, now: 0, pickups: [], plants: [], plantR: () => 0.4, fruit: () => false, cut: () => false, hasAxe: false, water: [], structures: [] };
-  it('offers to butcher a gazelle (with a knife) and to pick up a crab', () => {
+  const base = { x: 0, z: 0, yaw: 0, tod: 0.5, now: 0, hand: null, pickups: [], plants: [], plantR: () => 0.4, fruit: () => false, cut: () => false, water: [], structures: [] };
+  it('butchers a gazelle with the knife in hand, picks up a crab with free hands', () => {
     const g = { id: 'gazelle', x: 0, z: 1.2 };
-    expect(findAction({ ...base, carcasses: [g], knife: true })).toMatchObject({ kind: 'skin', label: 'Dépecer la gazelle' });
-    expect(findAction({ ...base, carcasses: [g], knife: false }).label).toMatch(/couteau/);
+    expect(findAction({ ...base, carcasses: [g], hand: 'couteau' })).toMatchObject({ kind: 'skin', label: 'Dépecer la gazelle' });
+    expect(findAction({ ...base, carcasses: [g] })).toBe(null);
     expect(findAction({ ...base, carcasses: [{ id: 'crabe', x: 0.5, z: 0.5 }] })).toMatchObject({ kind: 'collect' });
-    expect(findAction({ ...base, carcasses: [{ id: 'gazelle', x: 0, z: 6 }], knife: true })).toBe(null);
+    expect(findAction({ ...base, carcasses: [{ id: 'crabe', x: 0.5, z: 0.5 }], hand: 'arc' })).toBe(null);
+    expect(findAction({ ...base, carcasses: [{ id: 'gazelle', x: 0, z: 6 }], hand: 'couteau' })).toBe(null);
   });
 
-  it('offers to grill at a lit campfire when there is something raw, before sitting', () => {
+  it('grills at a lit campfire whatever is in hand, before sitting', () => {
     const fire = { type: 'feu', x: 0, z: 2, rot: 0, done: true };
-    expect(findAction({ ...base, structures: [fire], raw: 2 })).toMatchObject({ kind: 'cook', label: 'Faire griller (2)' });
+    expect(findAction({ ...base, structures: [fire], raw: 2, hand: 'lance' })).toMatchObject({ kind: 'cook', label: 'Faire griller (2)' });
     expect(findAction({ ...base, structures: [fire], raw: 0 }).kind).toBe('sit');
     expect(findAction({ ...base, structures: [{ ...fire, done: false }], raw: 2 }).kind).toBe('build');
   });
@@ -177,11 +178,12 @@ describe('arrows and the spear in flight', () => {
     const inv = createInventory({ arc: 1, fleche: 3, lance: 1 });
     const player = { pos: [0, 0, 0], yaw: 0 };
     const said = [];
+    const held = { id: 'arc' };
     const hunt = createHunting({
       scene: new THREE.Scene(), fauna, player, inv, ground: () => 0, audio: { sfx() {} },
-      gains: (t) => said.push(t), toast: (m, i, n) => said.push(`${m} ${n}`), look: () => [0, 1], rand: () => rand,
+      gains: (t) => said.push(t), toast: (m, i, n) => said.push(`${m} ${n}`), look: () => [0, 1], rand: () => rand, hand: () => held.id,
     });
-    return { g, inv, player, hunt, said };
+    return { g, inv, player, hunt, said, held };
   }
   const step = (h, secs, can = true) => { for (let i = 0; i < Math.round(secs * 30); i++) h.update(1 / 30, can); };
 
@@ -215,9 +217,25 @@ describe('arrows and the spear in flight', () => {
     expect(hunt.shots.length).toBe(0);
   });
 
+  it('only the weapon in hand aims', () => {
+    const { hunt, held } = world(0);
+    held.id = null;
+    step(hunt, 0.2);
+    expect(hunt.aim).toBe(null);
+    held.id = 'torche';
+    step(hunt, 0.2);
+    expect(hunt.aim).toBe(null);
+    held.id = 'lance';
+    step(hunt, 0.2);
+    expect(hunt.aim.weapon).toBe('lance'); // 15 m: just within the spear's reach
+    held.id = 'arc';
+    step(hunt, 0.2);
+    expect(hunt.aim.weapon).toBe('arc');
+  });
+
   it('the thrown spear must be fetched before the next throw', () => {
-    const { inv, player, hunt } = world(0.99);
-    inv.remove('arc', 1);
+    const { inv, player, hunt, held } = world(0.99);
+    held.id = 'lance';
     player.pos = [0, 0, 4]; // 11 m away: spear range
     step(hunt, 0.2);
     expect(hunt.aim.weapon).toBe('lance');
@@ -244,7 +262,7 @@ describe('shots on a slow phone', () => {
       };
       const hunt = createHunting({
         scene: new THREE.Scene(), fauna, player: { pos: [0, 0, 0] }, inv: createInventory({ arc: 1, fleche: 2 }), ground: () => 0,
-        audio: { sfx() {} }, gains() {}, toast() {}, look: () => [0, 1], rand: () => r,
+        audio: { sfx() {} }, gains() {}, toast() {}, look: () => [0, 1], rand: () => r, hand: () => 'arc',
       });
       hunt.update(0.1, true);
       hunt.lock();
