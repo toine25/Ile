@@ -2,7 +2,8 @@
 import { FLORA, DENSITY, MULT, UNDERSTORY, TALL } from './flora.js';
 import { heightAt, biomeAt, regionAt, findSpawn, moistureAt } from './terrain.js';
 import { mulberry32, createNoise2D, fbm } from './noise.js';
-import { LANDMARK_POS, POOLS, TERRACES, CASCADE } from '../config.js';
+import { lavaFlowAt } from './volcanoShape.js';
+import { LANDMARK_POS, POOLS, TERRACES, CASCADE, VOLCANO } from '../config.js';
 
 const CELL = 3.6;
 const MAX_SLOPE = Math.tan((38 * Math.PI) / 180);
@@ -60,7 +61,10 @@ export function scatter(seed, densityMul, height = heightAt) {
       if (room) dens *= 0.35;
       if (blocked(x, z)) continue;
       const sl = slope(x, z), steep = sl > MAX_SLOPE;
-      if (roll <= dens) {
+      // Nothing takes root on the old lava flows nor in the crater (skipping keeps the random
+      // sequence of the cells).
+      const lava = lavaFlowAt(x, z).m > 0.25 || Math.hypot(x - VOLCANO.x, z - VOLCANO.z) < VOLCANO.craterRadius - 2;
+      if (roll <= dens && !lava) {
         const coast = regionAt(x, z).dc > -45 && h < 8;
         const wet = wetAt(x, z);
         const options = [];
@@ -85,7 +89,7 @@ export function scatter(seed, densityMul, height = heightAt) {
         if (ur > p) continue;
         const uh = height(ux, uz);
         if (uh < 0.3 || biomeAt(ux, uz, uh) !== biome || pathAt(ux, uz) < PATH) continue;
-        if (slope(ux, uz) > MAX_SLOPE || blocked(ux, uz)) continue;
+        if (slope(ux, uz) > MAX_SLOPE || blocked(ux, uz) || lavaFlowAt(ux, uz).m > 0.25) continue;
         const opts = Object.entries(under.types).filter(([t]) => !(room && TALL.has(t))).map(([t, w]) => [t, FLORA[t].wet && wetAt(ux, uz) ? w * 4 : w]);
         if (opts.length) add(pickWeighted(opts, ut), ux, uz, us, urot, utint);
       }
@@ -652,7 +656,8 @@ export function makeGrassMask(hf, res = 257) {
     const b = biomeAt(x, z, h);
     if (POOLS.some((p) => Math.hypot(x - p.x, z - p.z) < p.r + 1.5) || TERRACES.some((t) => Math.hypot(x - t.x, z - t.z) < 10)) continue;
     const slope = Math.hypot(sampleHeight(hf, x + 3, z) - sampleHeight(hf, x - 3, z), sampleHeight(hf, x, z + 3) - sampleHeight(hf, x, z - 3)) / 6;
-    const d = (DENS[b] || 0) * Math.max(0, 1 - Math.max(0, slope - 0.5) * 2) * Math.min(1, (h - 0.3) / 1.6);
+    const bare = 1 - Math.min(1, Math.max(0, (lavaFlowAt(x, z).m - 0.15) / 0.3)); // no grass on lava flows
+    const d = (DENS[b] || 0) * bare * Math.max(0, 1 - Math.max(0, slope - 0.5) * 2) * Math.min(1, (h - 0.3) / 1.6);
     const gold = b === 'savane' ? 1 : b === 'falaises' ? 0.3 : b === 'plage' ? 0.6 : 0;
     const k = (j * res + i) * 4;
     data[k] = Math.round(d * 255); data[k + 1] = Math.round(gold * 255); data[k + 3] = 255;

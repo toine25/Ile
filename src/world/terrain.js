@@ -1,6 +1,7 @@
 // Island relief and biomes. Pure functions of (x, z).
 import { createNoise2D, fbm } from './noise.js';
 import { SEED, VOLCANO, TERRAIN_SIZE, CRIQUE, POOLS, TERRACES } from '../config.js';
+import { flowRidge } from './volcanoShape.js';
 
 const nCoast = createNoise2D(SEED);
 const nHills = createNoise2D(SEED + 1);
@@ -78,6 +79,8 @@ export function heightAt(x, z) {
   h += 0.6 * nDetail(x / 22, z / 22) * smoothstep(1, 6, h);
   // Volcano cone blended over the land.
   h = smax(h, volcanoHeight(x, z), 18);
+  // Old lava flows: low basalt tongues with raised edges down the flanks.
+  h += flowRidge(x, z);
   return carve(h, x, z);
 }
 

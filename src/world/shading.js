@@ -17,6 +17,7 @@ export const U = {
   uCove: { value: new THREE.Vector4(0, 0, 1, 0) },  // x, z, radius, strength of the night glow
   uLava: { value: new THREE.Vector4(0, 0, 0, 0) },  // x, y, z, radius of the lava lake (0 = none)
   uHaze: { value: new THREE.Vector4(0.6, 0.7, 0.6, 0) }, // colour and strength of the jungle mist
+  uErupt: { value: 0 },      // 0 calm … 1 at the height of an eruption (volcano.js)
   uCanopy: { value: null },  // canopy cover map (see canopy.js)
 };
 
@@ -36,6 +37,7 @@ uniform vec3 uPlayer;
 uniform vec4 uCove;
 uniform vec4 uLava;
 uniform vec4 uHaze;
+uniform float uErupt;
 uniform sampler2D uCanopy;
 
 float hash12(vec2 p) {

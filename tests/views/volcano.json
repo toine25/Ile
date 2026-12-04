@@ -1,0 +1,203 @@
+[
+ {
+  "name": "V-loin",
+  "eval": "document.querySelectorAll('#hud,#toasts,#bBook,#mini,#bSound').forEach(e=>e.style.visibility='hidden');window.__ile.drive=null",
+  "player": [
+   -13,
+   13
+  ],
+  "pos": [
+   -30,
+   60,
+   40
+  ],
+  "look": [
+   230,
+   120,
+   -210
+  ],
+  "tod": 0.42,
+  "wait": 2000,
+  "erupt": 30
+ },
+ {
+  "name": "V-flanc",
+  "player": [
+   230,
+   -80
+  ],
+  "pos": [
+   200,
+   120,
+   -100
+  ],
+  "look": [
+   230,
+   170,
+   -200
+  ],
+  "tod": 0.42,
+  "wait": 1500,
+  "erupt": 30
+ },
+ {
+  "name": "V-coulee",
+  "player": [
+   300,
+   -130
+  ],
+  "pos": [
+   292,
+   174,
+   -196
+  ],
+  "look": [
+   424,
+   45,
+   -160
+  ],
+  "tod": 0.42,
+  "erupt": 30,
+  "wait": 1500
+ },
+ {
+  "name": "V-coulee-nuit",
+  "player": [
+   300,
+   -130
+  ],
+  "pos": [
+   292,
+   174,
+   -196
+  ],
+  "look": [
+   424,
+   45,
+   -160
+  ],
+  "tod": 0.95,
+  "erupt": 30,
+  "wait": 1500
+ },
+ {
+  "name": "V-cratere",
+  "player": [
+   230,
+   -160
+  ],
+  "pos": [
+   230,
+   182,
+   -160
+  ],
+  "look": [
+   230,
+   150,
+   -215
+  ],
+  "tod": 0.42,
+  "wait": 1500,
+  "erupt": 30
+ },
+ {
+  "name": "V-cratere-nuit",
+  "player": [
+   230,
+   -160
+  ],
+  "pos": [
+   230,
+   182,
+   -160
+  ],
+  "look": [
+   230,
+   150,
+   -215
+  ],
+  "tod": 0.95,
+  "wait": 1500,
+  "erupt": 30
+ },
+ {
+  "name": "V-loin-nuit",
+  "player": [
+   -13,
+   13
+  ],
+  "pos": [
+   -30,
+   60,
+   40
+  ],
+  "look": [
+   230,
+   120,
+   -210
+  ],
+  "tod": 0.95,
+  "wait": 1500,
+  "erupt": 30
+ },
+ {
+  "name": "V-eruption-jour",
+  "player": [
+   230,
+   -80
+  ],
+  "pos": [
+   200,
+   120,
+   -100
+  ],
+  "look": [
+   230,
+   190,
+   -210
+  ],
+  "tod": 0.42,
+  "erupt": 4,
+  "wait": 1500
+ },
+ {
+  "name": "V-eruption-cratere-nuit",
+  "player": [
+   230,
+   -160
+  ],
+  "pos": [
+   230,
+   186,
+   -158
+  ],
+  "look": [
+   230,
+   165,
+   -215
+  ],
+  "tod": 0.95,
+  "erupt": 3.5,
+  "wait": 1500
+ },
+ {
+  "name": "V-eruption-loin-nuit",
+  "player": [
+   -13,
+   13
+  ],
+  "pos": [
+   -30,
+   60,
+   40
+  ],
+  "look": [
+   230,
+   150,
+   -210
+  ],
+  "tod": 0.95,
+  "erupt": 4.5,
+  "wait": 1500
+ }
+]

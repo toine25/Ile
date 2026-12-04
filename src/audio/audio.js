@@ -49,14 +49,13 @@ export function createAudio({ on = true, levels = { music: 1, sfx: 1, amb: 1 } }
       if (h) ctx.suspend().catch(() => {}); else if (on) ctx.resume().catch(() => {});
     },
     setVolumes(v) { Object.assign(levels, v); if (sc) sc.setVolumes(levels, ctx.currentTime); },
-    /** env: see soundscape tick. Returns {rumble} or null. */
+    /** env: see soundscape tick. */
     update(dt, env) {
-      if (!running()) return null;
+      if (!running()) return;
       acc += dt;
-      if (acc < TICK) return null;
-      const r = sc.tick(ctx.currentTime, Math.min(acc, 0.5), env);
+      if (acc < TICK) return;
+      sc.tick(ctx.currentTime, Math.min(acc, 0.5), env);
       acc = 0;
-      return r;
     },
     sfx(name, opts) { if (running()) sc.sfx(name, opts, ctx.currentTime + 0.01); },
     discovery(night) { if (running()) sc.discovery(ctx.currentTime, { night }); },

@@ -17,7 +17,8 @@ import { buildColliders } from './world/colliders.js';
 import { createCanopyMap } from './world/canopy.js';
 import { createMinimap, FOG_RES } from './ui/minimap.js';
 import { createFauna } from './fauna/index.js';
-import { createLandmarks, LANDMARKS } from './world/landmarks.js';
+import { createLandmarks, LANDMARKS, lavaRadius } from './world/landmarks.js';
+import { createVolcanoFx } from './world/volcano.js';
 import { createDiscoveries, nearby, createPlantIndex, wondersAt, entry } from './game/discoveries.js';
 import { loadSave, writeSave, packGrid, unpackGrid } from './game/save.js';
 import { createToasts, createBookButton, createSoundButton } from './ui/hud.js';
@@ -69,6 +70,9 @@ async function init() {
   const landmarks = createLandmarks(hf);
   scene.add(landmarks.group);
   for (const c of landmarks.colliders) colliders.add(c);
+  const volcanoFx = createVolcanoFx(VOLCANO, lavaRadius(), (x, z) => sampleHeight(hf, x, z));
+  scene.add(volcanoFx.group);
+  let erupt = { power: 0, shake: 0, dist: 1e9 };
 
   const env = {
     height: (x, z) => { const g = sampleHeight(hf, x, z), f = landmarks.floor(x, z); return f > g ? f : g; },
@@ -216,7 +220,7 @@ async function init() {
     for (const id of nearby(p, placeTargets)) discover(id);
     for (const id of nearby(p, fauna.targets())) discover(id);
     for (const id of plants.near(p[0], p[2], 7)) discover(id);
-    const w = wondersAt({ tod: day.tod, night: U.uNight.value, pos: p, biome: biomeAt(p[0], p[2], g), seaAhead: seaAhead(), rainbow: landmarks.rainbow });
+    const w = wondersAt({ tod: day.tod, night: U.uNight.value, pos: p, biome: biomeAt(p[0], p[2], g), seaAhead: seaAhead(), rainbow: landmarks.rainbow, erupt: erupt.power });
     for (const id of w) discover(id);
   }
   document.addEventListener('visibilitychange', () => { audio.setHidden(document.hidden); if (document.hidden && state === 'play') save(); });
@@ -309,6 +313,9 @@ async function init() {
 
     U.uPlayer.value.set(player.pos[0], player.pos[1], player.pos[2]);
     landmarks.update(t, day.tod);
+    // The volcano wakes now and then: lava fountains, a rumble heard across the island, a tremble.
+    erupt = volcanoFx.update(t, player.pos);
+    if (erupt.started) audio.sfx('eruption', { power: Math.min(1, Math.max(0.12, 1.15 - erupt.dist / 650)) });
     fauna.update(dt, t, player.pos, day.tod);
     if (free.track) {
       // Test helper: keep the camera on the nearest animal of one species.
@@ -339,6 +346,12 @@ async function init() {
         camera.position.lerpVectors(titlePos, followPos, k);
         const tgt = new THREE.Vector3(player.pos[0], player.pos[1] + 1.4, player.pos[2]);
         camera.lookAt(titleLook.clone().lerp(tgt, k));
+      }
+      if (erupt.shake > 0.002 && state === 'play') {
+        const a = erupt.shake;
+        camera.position.x += a * (Math.sin(t * 37) + 0.5 * Math.sin(t * 61 + 1));
+        camera.position.y += a * 0.7 * (Math.sin(t * 43 + 2) + 0.4 * Math.sin(t * 71));
+        camera.position.z += a * (Math.sin(t * 53 + 3) + 0.5 * Math.sin(t * 29));
       }
     }
 
@@ -377,7 +390,7 @@ async function init() {
 
   window.__ile = {
     ready: true,
-    hf, day, player, follow, monitor, minimap, colliders, view, setMap, fauna, landmarks, disc, journal, toasts, save, model, traces, input, audio, vegetation, items, renderer, canopy,
+    hf, day, player, follow, monitor, minimap, colliders, view, setMap, fauna, landmarks, disc, journal, toasts, save, model, traces, input, audio, vegetation, items, renderer, canopy, volcanoFx,
     applyQuality,
     setView(v) {
       free.track = v.track ? { id: v.track, off: v.off || [6, 2.5, 6] } : null;
@@ -390,6 +403,7 @@ async function init() {
       if (v.yaw !== undefined) { follow.yaw = v.yaw; player.yaw = v.yaw + Math.PI; }
       if (v.pitch !== undefined) follow.pitch = v.pitch;
       if (v.tod !== undefined) day.tod = v.tod;
+      if (v.erupt !== undefined) volcanoFx.force(v.erupt);
     },
   };
 }

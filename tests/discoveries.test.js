@@ -8,11 +8,11 @@ import { POOLS, VOLCANO } from '../src/config.js';
 const WONDERS = ['aube', 'coucher', 'etoiles', 'arcenciel', 'eaulumineuse', 'laverouge', 'panorama', 'fumerolles'];
 
 describe('catalog', () => {
-  it('holds 50 unique entries: 8 places, 12 animals, 22 plants, 8 wonders', () => {
-    expect(CATALOG.length).toBe(50);
-    expect(new Set(CATALOG.map((e) => e.id)).size).toBe(50);
+  it('holds 51 unique entries: 8 places, 12 animals, 22 plants, 9 wonders', () => {
+    expect(CATALOG.length).toBe(51);
+    expect(new Set(CATALOG.map((e) => e.id)).size).toBe(51);
     const count = (c) => CATALOG.filter((e) => e.cat === c).length;
-    expect([count('lieu'), count('animal'), count('plante'), count('merveille')]).toEqual([8, 12, 22, 8]);
+    expect([count('lieu'), count('animal'), count('plante'), count('merveille')]).toEqual([8, 12, 22, 9]);
     expect(CATS.map((c) => c.id)).toEqual(['lieu', 'animal', 'plante', 'merveille']);
   });
 
@@ -41,7 +41,7 @@ describe('discoveries', () => {
     expect(d.unlock('tortue')).toBe(false);
     expect(d.has('tortue')).toBe(true);
     expect(d.count()).toBe(1);
-    expect(d.total).toBe(50);
+    expect(d.total).toBe(51);
   });
 
   it('starts from saved ids and ignores unknown ones', () => {
@@ -95,5 +95,11 @@ describe('wonders', () => {
     expect(w({ pos: rim, biome: 'volcan' })).not.toContain('laverouge');
     const s = POOLS.find((p) => p.id === 'source2');
     expect(w({ pos: [s.x + 6, s.level, s.z], biome: 'volcan' })).toContain('fumerolles');
+  });
+  it('witnesses an eruption only near the volcano while it erupts', () => {
+    const flank = [VOLCANO.x + 200, 90, VOLCANO.z + 150];
+    expect(w({ pos: flank, erupt: 0.9 })).toContain('eruption');
+    expect(w({ pos: flank, erupt: 0.2 })).not.toContain('eruption');
+    expect(w({ pos: [-350, 5, 400], erupt: 0.9 })).not.toContain('eruption');
   });
 });

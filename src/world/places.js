@@ -45,6 +45,19 @@ function boulder(seed, detail = 1) {
   return g;
 }
 
+/** A jagged spire of radius ~1 and height 2 (−1 … 1), tapering to a broken point. */
+function spire(seed) {
+  const g = new THREE.IcosahedronGeometry(1, 1);
+  const p = g.attributes.position, a = seed * 2.3;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), u = (y + 1) / 2;
+    const k = (1 - 0.72 * u) * (1 + 0.28 * Math.sin(x * 4.7 + a) * Math.cos(z * 3.9 - a) + 0.18 * Math.sin(y * 6.3 + a * 1.7));
+    p.setXYZ(i, x * k + 0.25 * u * u * Math.sin(a), y, z * k + 0.25 * u * u * Math.cos(a));
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
 /** A rock standing in the sea at (x, z), from the sea floor up to `top` metres above the surface. */
 export function seaRock(kit, H, x, z, s, top) {
   const r = kit.rand, base = Math.min(H(x, z), -1) - 1, half = (top - base) / 2;
@@ -129,7 +142,21 @@ export function buildCrique(kit, H, c) {
 }
 
 // ---- Le Bord du cratère ----------------------------------------------------------------------------------
-export function buildCratere(kit, H, look, volcano, lavaY, lavaR) {
+/** Headings (radians from the volcano) kept free of rim crags: the viewpoint and each flow's mouth. */
+export function cragGaps(volcano, look, flows) {
+  const gaps = [{ a: Math.atan2(look.z - volcano.z, look.x - volcano.x), w: 0.36 }];
+  for (const f of flows) gaps.push({ a: f.a, w: (f.w0 + 3) / volcano.craterRadius });
+  return gaps;
+}
+const inGap = (a, gaps) => gaps.some((g) => Math.abs(Math.atan2(Math.sin(a - g.a), Math.cos(a - g.a))) < g.w);
+
+/**
+ * The crater rim: jagged spires of dark lava and rust, a cairn at the viewpoint, sulphur
+ * crystals around the fumaroles, and the smoke plume over the lava lake.
+ * Returns the crags [{x, z, r, h}] (the tall ones block the way).
+ */
+export function buildCratere(kit, H, look, volcano, lavaY, lavaR, opts = {}) {
+  const { flows = [], fumaroles = [] } = opts;
   const vx = look.x - volcano.x, vz = look.z - volcano.z, l = Math.hypot(vx, vz), ox = vx / l, oz = vz / l;
   // Cairn on the rim, a little back from the edge.
   const cx = look.x + ox * 2.5, cz = look.z + oz * 2.5, g = H(cx, cz);
@@ -144,12 +171,35 @@ export function buildCratere(kit, H, look, volcano, lavaY, lavaR) {
     const a = Math.atan2(oz, ox) + (kit.rand() - 0.5) * 1.6, rr = 6 + kit.rand() * 9;
     rock(kit, H, look.x + Math.cos(a) * rr, look.z + Math.sin(a) * rr, 0.5 + kit.rand() * 0.8, 0x5b4038, 0.7, 0.4);
   }
-  // Smoke rising from the lava, and small fumaroles on the inner wall.
-  kit.puffs.push({ x: volcano.x, y: lavaY + 1, z: volcano.z, n: 44, life: 20, rise: 140, spread: 20, size: 24, color: [0.66, 0.64, 0.62], alpha: 0.5 });
-  for (let k = 0; k < 4; k++) {
-    const a = 0.7 + k * 1.6, rr = lavaR + 7 + k * 1.5, x = volcano.x + Math.cos(a) * rr, z = volcano.z + Math.sin(a) * rr;
-    kit.puffs.push({ x, y: H(x, z) + 0.2, z, n: 6, life: 4.5, rise: 8, spread: 1.4, size: 3, color: [0.95, 0.94, 0.9], alpha: 0.3 });
+  // Jagged rim: leaning spires and broken teeth of old lava all around, open at the viewpoint
+  // and where the flows spill over.
+  const gaps = cragGaps(volcano, look, flows), crags = [];
+  const R = volcano.craterRadius, cols = [0x3d3536, 0x5a4038, 0x6b4634, 0x4a4241];
+  for (let k = 0; k < 46; k++) {
+    const a = (k / 46) * TAU + (kit.rand() - 0.5) * 0.05;
+    const hgt = 3 + kit.rand() * 6, w = 1.1 + kit.rand() * 1.3, rr = R + (kit.rand() - 0.35) * 4.5;
+    if (inGap(a, gaps)) { kit.rand(); kit.rand(); continue; }
+    const x = volcano.x + Math.cos(a) * rr, z = volcano.z + Math.sin(a) * rr, base = H(x, z) - 0.8;
+    // Lean outward a little, like teeth splayed by old eruptions.
+    const lean = 0.12 + kit.rand() * 0.18, yaw = -a + Math.PI / 2;
+    kit.add(spire(10 + k), cols[k % 4], x, base + hgt * 0.5, z, yaw, lean, (kit.rand() - 0.5) * 0.2, w, hgt * 0.5, w * 0.8);
+    if (hgt > 5) kit.add(boulder(60 + k, 0), cols[(k + 1) % 4], x + Math.cos(a + 1.6) * w, base + hgt * 0.22, z + Math.sin(a + 1.6) * w, yaw, lean * 0.5, 0, w * 0.7, hgt * 0.24, w * 0.6);
+    crags.push({ x, z, r: w * 0.85, h: hgt });
+    if (hgt > 4) kit.block(x, z, w * 0.85);
   }
+  // Smoke rising from the lava: a tall plume, darker at its heart.
+  kit.puffs.push({ x: volcano.x, y: lavaY + 1, z: volcano.z, n: 40, life: 22, rise: 170, spread: 22, size: 28, color: [0.6, 0.58, 0.57], alpha: 0.5 });
+  kit.puffs.push({ x: volcano.x, y: lavaY + 2, z: volcano.z, n: 16, life: 14, rise: 95, spread: 12, size: 20, color: [0.36, 0.34, 0.34], alpha: 0.45 });
+  // Fumaroles on the inner wall: sulphur crystals and pale yellow steam.
+  for (const f of fumaroles) {
+    const fy = H(f.x, f.z);
+    kit.puffs.push({ x: f.x, y: fy + 0.2, z: f.z, n: 7, life: 4.5, rise: 9, spread: 1.4, size: 3.2, color: [0.97, 0.95, 0.8], alpha: 0.32 });
+    for (let k = 0; k < 5; k++) {
+      const a = kit.rand() * TAU, rr = 0.6 + kit.rand() * 2.2, x = f.x + Math.cos(a) * rr, z = f.z + Math.sin(a) * rr, s = 0.18 + kit.rand() * 0.3;
+      kit.add(new THREE.OctahedronGeometry(1, 0), k % 2 ? 0xe8d040 : 0xd9b52a, x, H(x, z) + s * 0.4, z, kit.rand() * TAU, kit.rand() * 0.6, 0, s, s * 1.6, s);
+    }
+  }
+  return crags;
 }
 
 // ---- Les Ruines de la jungle -----------------------------------------------------------------------------------

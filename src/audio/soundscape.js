@@ -285,7 +285,6 @@ export function createSoundscape(ctx, destination, { seed = 7 } = {}) {
   // Sea swell: each wave rises, breaks and draws back over 6–10 s.
   const wave = { start: 0, len: 7, power: 1 };
   const waveShape = (u) => (u < 0.55 ? Math.pow(u / 0.55, 1.6) * 0.75 : u < 0.62 ? 0.75 + 0.25 * ((u - 0.55) / 0.07) : Math.exp(-(u - 0.62) * 5));
-  let rumbleNext = 20 + rand() * 30;
   const timers = { birds: 2, gulls: 4, parrots: 8, cicadas: 10, frogs: 3, owls: 20, lava: 1, springs: 0.5 };
 
   // ---- Creatures ---------------------------------------------------------------------------------
@@ -390,7 +389,26 @@ export function createSoundscape(ctx, destination, { seed = 7 } = {}) {
     eat: (t) => { for (let i = 0; i < 3; i++) noise(B.white, t + i * 0.22, 0.12, env(t + i * 0.22, 0.003, 0.08, 0.05, filter('bandpass', 2000, 0.9, sfx))); },
     fire: (t) => { for (let i = 0; i < 4; i++) noise(B.white, t + rand() * 0.5, 0.05, env(t, 0.001, 0.05, 0.015, filter('highpass', 2500, 0.7, sfx))); },
     ui: (t) => tone(t, sfx, 'sine', 1180, 1250, 0.09, 0.05, 0.004),
+    eruption: (t, o) => eruption(t, o.power ?? 1),
   };
+  // An eruption: the deep rumble swells, a muffled boom as the lava leaps, then the crackle and
+  // hiss of the spatter (heard only up close). power: 0 far away … 1 at the rim.
+  function eruption(t, power) {
+    const p = clamp(power, 0, 1);
+    const d = ctx.createGain(); d.gain.value = 1; d.connect(amb); d.connect(ambVerb);
+    noise(B.brown, t, 10, filter('lowpass', 75, 0.9, env(t, 1.6, 0.7 * p, 7, d)), 0.6);
+    noise(B.brown, t + 0.6, 6, filter('lowpass', 160, 0.7, env(t + 0.6, 0.8, 0.25 * p, 4, d)), 0.6);
+    tone(t + 1.2, d, 'sine', 62, 28, 1.6, 0.6 * p, 0.03);
+    noise(B.pink, t + 1.2, 1.5, env(t + 1.2, 0.02, 0.22 * p, 0.9, filter('lowpass', 420, 0.6, d)));
+    const near = clamp((p - 0.45) / 0.55, 0, 1);
+    if (near > 0) {
+      for (let i = 0; i < 40; i++) {
+        const at = t + 1.4 + rand() * 6;
+        noise(B.white, at, 0.06, env(at, 0.001, (0.02 + rand() * 0.05) * near, 0.02 + rand() * 0.03, filter('highpass', 1400 + rand() * 2500, 0.7, d)));
+      }
+      noise(B.white, t + 1.3, 7, env(t + 1.3, 1.2, 0.035 * near, 4.5, filter('bandpass', 3800, 0.4, d)));
+    }
+  }
 
   // ---- Tick ----------------------------------------------------------------------------------
   const composer = createComposer(seed);
@@ -408,18 +426,17 @@ export function createSoundscape(ctx, destination, { seed = 7 } = {}) {
       set(ambVerb.gain, 0.3 * levels.amb, t, 0.2);
       set(sfxVerb.gain, 0.35 * levels.sfx, t, 0.2);
     },
-    /** A one-shot sound: step, land, jump, stroke, splash, chop, hammer, rustle, pick, drink, eat, fire, ui. */
+    /** A one-shot sound: step, land, jump, stroke, splash, chop, hammer, rustle, pick, drink, eat, fire, ui, eruption. */
     sfx(name, opts = {}, t = ctx.currentTime) { if (SFX[name]) SFX[name](t, opts); },
     discovery(t = ctx.currentTime, mood = { night: 0 }) { for (const e of composer.motif(t + 0.05, mood)) playEvent(e, mood); },
     /**
      * now: audio time; e: {shoreDist, shoreDir:[x,z]|null, altitude, biome, night, tod, volcanoDist,
      * volcanoDir, craterDist, cascadeDist, cascadeDir, springsDist, swimming, wading, speed,
-     * fatigue, breath, camYaw}. Returns {rumble} when a deep rumble starts (for a camera shake).
+     * fatigue, breath, camYaw}.
      */
     tick(now, dt, e) {
       const lv = ambienceLevels(e);
       const yaw = e.camYaw || 0;
-      const res = { rumble: 0 };
       // Music.
       const mood = { night: e.night, water: e.swimming ? 1 : 0, volcano: lv.volcano };
       if (now + 0.3 > scheduled) {
@@ -450,12 +467,6 @@ export function createSoundscape(ctx, destination, { seed = 7 } = {}) {
         set(c.g.gain, lv.crickets * 0.05 * (0.7 + 0.3 * Math.sin(now * (0.05 + i * 0.03) + i * 2)), now, 0.8);
         if (c.p) c.p.pan.value = [-0.6, 0.55, 0.05][i];
       });
-      if (lv.volcano > 0.2 && now > rumbleNext) {
-        rumbleNext = now + 25 + rand() * 40;
-        const d = 4 + rand() * 3, g = env(now, 1.2, 0.5 * lv.volcano, d, amb);
-        noise(B.brown, now, d + 2, filter('lowpass', 70, 0.9, g), 0.6);
-        res.rumble = lv.volcano;
-      }
       // Creatures: random calls at their rates, around the explorer.
       const around = () => (rand() * 2 - 1);
       const due = (k, rate, fn) => {
@@ -471,7 +482,6 @@ export function createSoundscape(ctx, destination, { seed = 7 } = {}) {
       due('owls', lv.owls, (t) => owl(t, around()));
       due('lava', lv.lava * 2.5, (t) => { const d = creatureOut(around() * 0.6, 0.12 * lv.lava, 0.3); bubble(t, filter('lowpass', 400, 0.7, d), 70 + rand() * 60, 140 + rand() * 120, 0.12 + rand() * 0.1, 0.8); });
       due('springs', lv.springs * 6, (t) => bubble(t, creatureOut(around() * 0.4, 0.03 * lv.springs, 0.2), 500 + rand() * 600, 1100 + rand() * 900, 0.03 + rand() * 0.03, 0.8));
-      return res;
     },
   };
 }

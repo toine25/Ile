@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { LANDMARK_POS, POOLS, TERRACES, CASCADE, VOLCANO } from '../config.js';
 import { sampleHeight } from './terrain.js';
 import { U, createToonMaterial } from './shading.js';
+import { lavaRadius, LAVA_FLOWS, FUMAROLES } from './volcanoShape.js';
 import { createPoolWater, createFall, createLava, createRainbow, createPuffs } from './waterfx.js';
 import {
   Kit, buildCascade, buildCrique, buildCratere, buildRuines, ruinFloor, buildBaobab, buildEpave, buildPointe, buildSources,
@@ -21,12 +22,7 @@ const DEF = [
 ];
 export const LANDMARKS = DEF.map(([id, name, r]) => ({ id, name, r, x: LANDMARK_POS[id].x, z: LANDMARK_POS[id].z }));
 
-/** Radius of the lava lake where the crater bowl meets lava level (the bowl profile of terrain.js). */
-export function lavaRadius() {
-  let u = 0;
-  while (u < 1 && VOLCANO.height - 42 * (1 - u * u) * (1 - u * u * 0.3) < VOLCANO.lavaLevel) u += 0.002;
-  return u * VOLCANO.craterRadius;
-}
+export { lavaRadius };
 
 // The hidden cove's glowing water: a disc offshore of the cove beach.
 const CL = Math.hypot(LANDMARK_POS.crique.x, LANDMARK_POS.crique.z);
@@ -68,7 +64,7 @@ export function createLandmarks(hf) {
 
   // Le Bord du cratère: cairn, lava lake, smoke.
   const lr = lavaRadius();
-  const { g: vg } = place('cratere', 13, (k) => buildCratere(k, H, P.cratere, VOLCANO, VOLCANO.lavaLevel, lr));
+  const { g: vg, out: crags } = place('cratere', 13, (k) => buildCratere(k, H, P.cratere, VOLCANO, VOLCANO.lavaLevel, lr, { flows: LAVA_FLOWS, fumaroles: FUMAROLES }));
   vg.add(createLava(VOLCANO.x, VOLCANO.lavaLevel, VOLCANO.z, lr + 3));
   U.uLava.value.set(VOLCANO.x, VOLCANO.lavaLevel, VOLCANO.z, lr);
 
@@ -88,6 +84,7 @@ export function createLandmarks(hf) {
   return {
     group,
     colliders,
+    crags,
     /** Walkable surfaces raised above the terrain (the ruins platform), or -Infinity. */
     floor: (x, z) => ruinFloor(terrace, RUIN_YAW, x, z),
     /** How visible the waterfall's rainbow is right now (0–1). */

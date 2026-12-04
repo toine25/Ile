@@ -5,6 +5,7 @@ import { FLORA } from '../src/world/flora.js';
 import { buildColliders } from '../src/world/colliders.js';
 import { heightAt, biomeAt } from '../src/world/terrain.js';
 import { LANDMARK_POS } from '../src/config.js';
+import { lavaFlowAt } from '../src/world/volcanoShape.js';
 
 const items = scatter(7, 0.8);
 
@@ -13,6 +14,10 @@ describe('vegetation scatter', () => {
     const again = scatter(7, 0.8);
     expect(again.length).toBe(items.length);
     expect(again.slice(0, 50)).toEqual(items.slice(0, 50));
+  });
+
+  it('grows nothing on the old lava flows', () => {
+    for (const it of items) expect(lavaFlowAt(it.x, it.z).m, it.type).toBeLessThanOrEqual(0.25);
   });
 
   it('fits the Moyen budget', () => {

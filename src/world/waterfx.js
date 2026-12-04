@@ -135,18 +135,49 @@ export function createFall(path) {
 }
 
 // ---- Lava lake -------------------------------------------------------------------------------
+// Plates of black crust drift slowly on the molten lava and split apart in glowing seams; bubbles
+// swell here and there and burst in a flash. While the volcano erupts the whole lake flares up.
 const LAVA_FS = /* glsl */ `
 ${COMMON_GLSL}
 varying vec3 vWorld;
+// Distance to the nearest plate edge (small on a seam) and the plate's random id.
+vec2 plates(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  float d1 = 8.0, d2 = 8.0, id = 0.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 g = vec2(float(x), float(y));
+    float h = hash12(i + g);
+    vec2 o = g + 0.5 + 0.4 * vec2(sin(uTime * 0.11 + h * 40.0), cos(uTime * 0.09 + h * 23.0)) - f;
+    float d = dot(o, o);
+    if (d < d1) { d2 = d1; d1 = d; id = h; } else if (d < d2) d2 = d;
+  }
+  return vec2(sqrt(d2) - sqrt(d1), id);
+}
 void main() {
   vec2 p = vWorld.xz;
-  float n = vnoise(p * 0.22 + vec2(uTime * 0.03, uTime * 0.02)) * 0.65 + vnoise(p * 0.6 - uTime * 0.05) * 0.35;
-  float crack = 1.0 - smoothstep(0.02, 0.09, abs(n - 0.5));
-  float pulse = 0.75 + 0.25 * sin(uTime * 1.3 + n * 9.0);
-  vec3 crust = mix(vec3(0.12, 0.04, 0.03), vec3(0.3, 0.08, 0.03), vnoise(p * 1.3));
-  vec3 hot = mix(vec3(1.0, 0.35, 0.06), vec3(1.0, 0.82, 0.35), crack * pulse);
-  float heat = max(crack, smoothstep(0.68, 1.0, vnoise(p * 0.15 + uTime * 0.02)) * 0.85);
-  gl_FragColor = vec4(applyFog(mix(crust, hot, heat), length(vWorld - cameraPosition)), 1.0);
+  vec2 drift = vec2(uTime * 0.05, uTime * 0.03);
+  vec2 warp = vec2(vnoise(p * 0.07 + drift), vnoise(p * 0.07 + 5.2 - drift)) - 0.5;
+  vec2 pl = plates(p * 0.2 + warp * 2.2 + drift);
+  float seam = 1.0 - smoothstep(0.02, (0.07 + 0.1 * vnoise(p * 0.3)) * (1.0 + uErupt), pl.x);
+  // Wide open pools of molten lava between the plates.
+  float molten = smoothstep(0.62, 0.8, vnoise(p * 0.09 - drift * 0.7));
+  seam = max(seam, molten);
+  float n = vnoise(p * 0.6 - uTime * 0.07);
+  vec3 crust = mix(vec3(0.1, 0.035, 0.03), vec3(0.28, 0.08, 0.035), vnoise(p * 1.3) * 0.7 + pl.y * 0.3);
+  // Plates thin out and glow toward their edges.
+  float warm = smoothstep(0.35, 0.0, pl.x) * 0.5 + smoothstep(0.7, 1.0, vnoise(p * 0.12 + uTime * 0.02)) * 0.6;
+  // Bubbles: each cell of a coarse grid holds one that swells, then bursts.
+  vec2 bc = floor(p * 0.22), bf = fract(p * 0.22) - 0.5;
+  float bh = hash12(bc + 3.1), cyc = fract(uTime / (3.0 + bh * 4.0) + bh);
+  vec2 bo = (vec2(hash12(bc + 7.7), hash12(bc + 1.3)) - 0.5) * 0.5;
+  float br = length(bf - bo), grow = smoothstep(0.0, 0.85, cyc) * 0.22;
+  float dome = (1.0 - smoothstep(grow * 0.6, grow, br)) * step(cyc, 0.88) * step(0.4, bh);
+  float burst = smoothstep(0.88, 0.9, cyc) * (1.0 - smoothstep(0.9, 1.0, cyc)) * (1.0 - smoothstep(0.0, 0.28, abs(br - (cyc - 0.88) * 2.4))) * step(0.4, bh);
+  float pulse = 0.78 + 0.22 * sin(uTime * 1.3 + n * 9.0);
+  vec3 hot = mix(vec3(1.0, 0.33, 0.05), vec3(1.0, 0.84, 0.38), clamp(seam * pulse + burst + uErupt * 0.4, 0.0, 1.0));
+  float heat = clamp(max(seam, warm * 0.75) + dome * 0.55 + burst + uErupt * 0.35, 0.0, 1.0);
+  vec3 col = mix(crust, hot, heat) * (1.0 + 0.4 * uErupt);
+  gl_FragColor = vec4(applyFog(col, length(vWorld - cameraPosition)), 1.0);
 }`;
 
 export function createLava(x, y, z, r) {
@@ -237,7 +268,10 @@ void main() {
   vec3 col = vCol * (uAmbient * 0.85 + uSunColor * 0.45);
   if (uLava.w > 0.0) {
     float lg = exp(-max(0.0, length(vWorld - uLava.xyz) - uLava.w) / 28.0);
-    col += vec3(1.0, 0.4, 0.12) * lg * (0.25 + 0.75 * uNight) * 0.7;
+    // The plume over the crater is lit from below by the lava, its belly glowing high into the night.
+    float column = 1.0 - smoothstep(25.0, 60.0, length(vWorld.xz - uLava.xz));
+    lg = max(lg, column * exp(-max(0.0, vWorld.y - uLava.y) / (55.0 + 50.0 * uErupt)));
+    col += vec3(1.0, 0.4, 0.12) * lg * (0.25 + 0.75 * uNight + 0.8 * uErupt) * 0.7;
   }
   gl_FragColor = vec4(applyFog(col, length(vWorld - cameraPosition)), a);
 }`;
