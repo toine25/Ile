@@ -598,7 +598,7 @@ async function init() {
   window.__ile = {
     ready: true,
     hf, day, player, follow, monitor, minimap, colliders, view, setMap, fauna, landmarks, disc, journal, toasts, save, model, traces, input, audio, vegetation, items, renderer, canopy, volcanoFx,
-    inv, surv, play, structs, res, bag, fire, openBag, hunt, groundAt: ground, sunShadow,
+    inv, surv, play, structs, res, bag, fire, openBag, hunt, groundAt: ground, sunShadow, post,
     applyQuality,
     setView(v) {
       free.track = v.track ? { id: v.track, off: v.off || [6, 2.5, 6] } : null;

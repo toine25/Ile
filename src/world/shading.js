@@ -77,18 +77,18 @@ float shadowNear(vec3 p) {
   float d = distance(p.xz, uShadowFocus.xy);
   return (1.0 - smoothstep(0.8 * uShadowFocus.z, uShadowFocus.z, d)) * uShadowFocus.w;
 }
-// How much sun reaches a point (1 = full sun, 0 = in a shadow): 3×3 filtered depth comparisons
-// (each one bilinear, so the shadow edges have no stair steps).
+// How much sun reaches a point (1 = full sun, 0 = in a shadow): 2×2 filtered depth comparisons
+// (each one bilinear, so the shadow edges are soft with no stair steps).
 float sunShadowAt(vec3 p, vec3 n) {
   float k = shadowNear(p);
   if (k <= 0.0) return 1.0;
   vec4 sc = uShadowMat * vec4(p + n * 0.08, 1.0);
   vec3 q = sc.xyz / sc.w * 0.5 + 0.5;
   if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0 || q.z > 1.0) return 1.0;
-  float z = q.z - 0.0015, lit = 0.0, st = uShadowTexel * 1.2;
-  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++)
-    lit += texture(uShadowMap, vec3(q.xy + vec2(float(i), float(j)) * st, z));
-  return mix(1.0, lit / 9.0, k);
+  float z = q.z - 0.0015, st = uShadowTexel * 0.9;
+  float lit = texture(uShadowMap, vec3(q.xy + vec2(-st, -st), z)) + texture(uShadowMap, vec3(q.xy + vec2(st, -st), z))
+            + texture(uShadowMap, vec3(q.xy + vec2(-st, st), z)) + texture(uShadowMap, vec3(q.xy + vec2(st, st), z));
+  return mix(1.0, lit * 0.25, k);
 }
 // Natural light: a soft wrapped sun with no band edge, a cool sky from above and a warm bounce
 // from the ground. sunK and ambK dim the sun and the sky light (shade under the leaves); shift
@@ -96,8 +96,8 @@ float sunShadowAt(vec3 p, vec3 n) {
 vec3 natLightShift(vec3 albedo, vec3 n, vec3 p, float occl, float shift, float sunK, float ambK) {
   float ndl = dot(n, uLightDir) + shift;
   float wrap = clamp((ndl + 0.3) / 1.3, 0.0, 1.0);
-  vec3 sky = uAmbient * 0.6 + uSkyTop * 0.3;
-  vec3 bounce = uAmbient * vec3(0.55, 0.47, 0.38);
+  vec3 sky = uAmbient * 0.72 + uSkyTop * 0.28;
+  vec3 bounce = uAmbient * vec3(0.62, 0.54, 0.44);
   vec3 hemi = mix(bounce, sky, n.y * 0.5 + 0.5);
   // Near the explorer the real shadows take over from the drifting flecks under the leaves.
   float sun = mix(sunK, 1.0, shadowNear(p)) * sunShadowAt(p, n);

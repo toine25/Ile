@@ -8,8 +8,8 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
 /** The look chosen on the prototype (« façon Wuthering Waves »). */
-export const GRADE = { sharpen: 1.0, saturation: 1.25, contrast: 1.2, shadows: [-0.05, 0.0, 0.1], highlights: [0.06, 0.028, -0.045], vignette: 0.55 };
-export const BLOOM = { strength: 0.42, radius: 0.45, threshold: 0.93 };
+export const GRADE = { sharpen: 1.0, saturation: 1.25, contrast: 1.2, shadows: [-0.025, 0.0, 0.05], highlights: [0.06, 0.028, -0.045], vignette: 0.55 };
+export const BLOOM = { strength: 0.42, radius: 0.45, threshold: 1.0 };
 
 /** 'direct' (no float targets), 'grade' (bas) or 'bloom+grade' (moyen, haut). */
 export function postMode(levelName, caps) {
@@ -30,9 +30,11 @@ vec3 shoulder(vec3 c) {
 void main() {
   vec2 px = 1.0 / uRes;
   vec3 c = texture2D(tDiffuse, vUv).rgb;
+#ifdef SHARPEN
   vec3 b = (texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb + texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb
     + texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb + texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb) * 0.25;
   c += (c - b) * uSharp;
+#endif
   c = max(c, 0.0);
   float l = dot(c, vec3(0.299, 0.587, 0.114));
   c = mix(vec3(l), c, uSat);
@@ -64,7 +66,9 @@ export function createPost(renderer, scene, camera, levelName) {
     }
     if (mode === 'direct') return;
     const w = Math.max(1, Math.round(size.x * dpr)), h = Math.max(1, Math.round(size.y * dpr));
-    composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(w, h, { samples: 4, type: THREE.HalfFloatType }));
+    // Soft HDR only where the halo needs it; on bas an 8-bit frame is enough (and half the bandwidth).
+    const type = mode === 'bloom+grade' ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(w, h, { samples: 4, type }));
     composer.setPixelRatio(dpr);
     composer.setSize(size.x, size.y);
     composer.addPass(new RenderPass(scene, camera));
@@ -73,6 +77,8 @@ export function createPost(renderer, scene, camera, levelName) {
       composer.addPass(bloom);
     }
     grade = new ShaderPass({
+      // No sharpening on bas: four texture reads fewer per pixel.
+      defines: mode === 'bloom+grade' ? { SHARPEN: '' } : {},
       uniforms: {
         tDiffuse: { value: null },
         uRes: { value: new THREE.Vector2(w, h) },

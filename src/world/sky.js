@@ -8,9 +8,9 @@ const KEYS = [
   { t: 0.19, top: [0.04, 0.06, 0.18], hor: [0.12, 0.13, 0.28], sun: [0.45, 0.55, 0.85], int: 0.28, amb: [0.18, 0.20, 0.36], fog: [0.10, 0.11, 0.22], stars: 0.9 },
   { t: 0.23, top: [0.20, 0.28, 0.55], hor: [0.85, 0.52, 0.52], sun: [1.00, 0.55, 0.45], int: 0.55, amb: [0.38, 0.34, 0.45], fog: [0.62, 0.46, 0.52], stars: 0.25 },
   { t: 0.27, top: [0.30, 0.50, 0.85], hor: [1.00, 0.72, 0.55], sun: [1.00, 0.72, 0.48], int: 1.05, amb: [0.50, 0.48, 0.52], fog: [0.86, 0.72, 0.64], stars: 0 },
-  { t: 0.34, top: [0.24, 0.55, 0.96], hor: [0.74, 0.86, 0.96], sun: [1.00, 0.93, 0.80], int: 1.35, amb: [0.55, 0.60, 0.70], fog: [0.72, 0.84, 0.94], stars: 0 },
+  { t: 0.34, top: [0.24, 0.55, 0.96], hor: [0.74, 0.86, 0.96], sun: [1.00, 0.93, 0.76], int: 1.35, amb: [0.55, 0.60, 0.70], fog: [0.72, 0.84, 0.94], stars: 0 },
   { t: 0.50, top: [0.16, 0.50, 0.97], hor: [0.68, 0.85, 0.98], sun: [1.00, 0.98, 0.92], int: 1.50, amb: [0.58, 0.64, 0.74], fog: [0.68, 0.83, 0.96], stars: 0 },
-  { t: 0.66, top: [0.22, 0.50, 0.92], hor: [0.86, 0.86, 0.84], sun: [1.00, 0.88, 0.70], int: 1.35, amb: [0.58, 0.58, 0.64], fog: [0.80, 0.82, 0.84], stars: 0 },
+  { t: 0.66, top: [0.22, 0.50, 0.92], hor: [0.86, 0.86, 0.84], sun: [1.00, 0.88, 0.66], int: 1.35, amb: [0.58, 0.58, 0.64], fog: [0.80, 0.82, 0.84], stars: 0 },
   { t: 0.73, top: [0.30, 0.36, 0.70], hor: [1.00, 0.58, 0.34], sun: [1.00, 0.58, 0.30], int: 1.00, amb: [0.52, 0.42, 0.46], fog: [0.92, 0.62, 0.46], stars: 0 },
   { t: 0.77, top: [0.16, 0.16, 0.42], hor: [0.80, 0.36, 0.38], sun: [0.95, 0.45, 0.45], int: 0.50, amb: [0.32, 0.26, 0.38], fog: [0.55, 0.30, 0.38], stars: 0.2 },
   { t: 0.82, top: [0.04, 0.06, 0.18], hor: [0.14, 0.13, 0.30], sun: [0.45, 0.55, 0.85], int: 0.30, amb: [0.18, 0.20, 0.36], fog: [0.10, 0.11, 0.23], stars: 0.85 },
@@ -66,10 +66,15 @@ float hash13(vec3 p3) {
   p3 += dot(p3, p3.zyx + 31.32);
   return fract((p3.x + p3.y) * p3.z);
 }
-float fbm6(vec2 p) {
+float fbm4(vec2 p) {
   float s = 0.0, a = 0.5;
-  for (int i = 0; i < 6; i++) { s += a * vnoise(p); p = p * 2.03 + 7.1; a *= 0.5; }
+  for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.03 + 7.1; a *= 0.5; }
   return s;
+}
+// The 6-octave cover, from the first four octaves (shared with the lighting) plus two finer ones.
+float fbm6From4(vec2 p, float b4) {
+  for (int i = 0; i < 4; i++) p = p * 2.03 + 7.1;
+  return b4 + 0.03125 * vnoise(p) + 0.015625 * vnoise(p * 2.03 + 7.1);
 }
 // Fair-weather clouds: a layer seen in perspective, drifting with the wind, lit on the sun side and
 // thinning toward the horizon. Returns the cover (0 clear … 1 cloud); col gets the cloud colour.
@@ -77,10 +82,12 @@ float cloudLayer(vec3 d, out vec3 col) {
   col = vec3(0.0);
   if (d.y <= 0.0) return 0.0;
   vec2 q = d.xz / (d.y + 0.08) * 0.9 + uWind * uTime * 0.004;
-  float cov = fbm6(q);
+  float b4 = fbm4(q);
+  float cov = fbm6From4(q, b4);
   float cl = smoothstep(0.54, 0.8, cov) * smoothstep(0.0, 0.18, d.y);
   if (cl <= 0.0) return 0.0;
-  float lit = cov - fbm6(q + uSunDir.xz * 0.12);
+  // The sun side of each cloud: the broad shape is enough (fewer octaves).
+  float lit = b4 - fbm4(q + uSunDir.xz * 0.12);
   // Both capped below the halo threshold, so a cloud never blooms into a white blob.
   vec3 light = min(mix(vec3(1.0), uSunColor, 0.45), vec3(0.97));
   vec3 shade = min(mix(uSkyTop, uHorizon, 0.5) * 0.8, vec3(0.97));
