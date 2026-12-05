@@ -187,6 +187,7 @@ const VEG_FS = /* glsl */ `
 ${COMMON_GLSL}
 uniform sampler2D uCarpet;
 uniform sampler2D uBark;
+uniform vec3 uLodFade;
 #ifdef CARDS
 uniform sampler2D uCards;
 uniform vec2 uCardFade;
@@ -230,7 +231,17 @@ void main() {
   // lost in the jungle; so does a leaf brushing the lens.
   // (Not in the sun's shadow pass: hidden leaves still cast their shadow.)
   vec3 rel = vWorld - cameraPosition;
+  float lodA = 1.0;
 #ifndef DEPTH
+  // Near and far models of a tree cross-fade over a band (uLodFade: start, end, +1 near model
+  // going / −1 far model coming), in two halves so nothing behind ever shows through: first the far
+  // model appears around the near one, then the near one fades away inside it. Their opacity goes
+  // to the anti-aliasing samples (alpha to coverage): a soft blend inside each pixel.
+  if (uLodFade.z != 0.0) {
+    float ld = distance(vOrigin.xz, cameraPosition.xz), lm = 0.5 * (uLodFade.x + uLodFade.y);
+    lodA = uLodFade.z > 0.0 ? 1.0 - smoothstep(lm, uLodFade.y, ld) : smoothstep(uLodFade.x, lm, ld);
+    if (lodA < 0.02) discard;
+  }
   vec3 toP = uPlayer + vec3(0.0, 0.9, 0.0) - cameraPosition;
   float L = max(length(toP), 1e-3);
   float along = dot(rel, toP) / L;
@@ -251,12 +262,12 @@ void main() {
   float cu = clamp(kindU - 8.0 - cell * 2.0, 0.0, 1.0);
   vec2 cuv = (vec2(mod(cell, 2.0), floor(cell * 0.5)) + vec2(cu, clamp(vUV.y, 0.0, 1.0)) * 0.996 + 0.002) * 0.5;
   vec4 tc = texture2D(uCards, cuv);
-  vec2 tp = cuv * 512.0;
+  vec2 tp = cuv * 1024.0;
   float mip = max(0.0, 0.5 * log2(max(dot(dFdx(tp), dFdx(tp)), dot(dFdy(tp), dFdy(tp)))));
 #ifdef DEPTH
   float cut = 0.5;  // seen from the sun, far away: no thinning with distance
 #else
-  float cut = mix(0.5, 1.02, smoothstep(uCardFade.x, uCardFade.y, dist));
+  float cut = mix(0.5, 0.64, smoothstep(uCardFade.x, uCardFade.y, dist));
 #endif
   // A card seen edge-on would show as a stray line: let it fade out as it turns away.
   vec3 faceN = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
@@ -337,6 +348,11 @@ void main() {
     vec3 p = vLocal * 0.85;
     vec4 tx = texture2D(uCarpet, p.yz) * w.x + texture2D(uCarpet, p.xz) * w.y + texture2D(uCarpet, p.xy) * w.z;
     float fc = 1.0 - smoothstep(50.0, 170.0, dist);
+    // Toward its outline (where the ball turns away), the gaps between the painted leaves open up:
+    // the edge is ragged with leaf shapes, never a smooth curve.
+    vec3 Vc = normalize(cameraPosition - vWorld);
+    float rim2 = 1.0 - min(abs(dot(normalize(cross(dFdx(vWorld), dFdy(vWorld))), Vc)), abs(dot(n, Vc)));
+    if (tx.g < smoothstep(0.35, 0.85, rim2) * 0.95) discard;
     float c = smoothstep(0.25, 0.75, vnoise3(vLocal * 1.1) * 0.7 + vnoise3(vLocal * 3.0 + 7.3) * 0.3);
     albedo *= mix(0.88, 1.1, c);
     albedo *= mix(vec3(1.0), mix(0.68, 1.18, tx.r) * mix(vec3(0.96, 1.0, 1.04), vec3(1.08, 1.04, 0.86), tx.b), fc);
@@ -372,7 +388,7 @@ void main() {
   if (gloss > 0.0) col += natSpecSh(n, vWorld, gloss, sh);
   col += uSunColor * rim * 0.12 * vLeaf;
   col = mix(col, albedo * (0.45 + 1.4 * uNight), glow * (0.3 + 0.65 * uNight));
-  gl_FragColor = vec4(applyFog(col, dist * (1.0 - 0.6 * glow * uNight)), 1.0);
+  gl_FragColor = vec4(applyFog(col, dist * (1.0 - 0.6 * glow * uNight)), lodA);
 }`;
 
 // Textures are painted once, on first use, and shared by all species.
@@ -396,7 +412,7 @@ function vegTextures() {
 
 /** mode: 'plain', 'blades' (cut-out leaf blades) or 'cards' (leaf sprays); hinged: leaves that move (SNAP). */
 function vegMaterial(swayAmp, mode, tex, hinged = false, opts = {}) {
-  const uniforms = { ...U, uSwayAmp: { value: swayAmp }, uCarpet: { value: tex.carpet }, uBark: { value: tex.bark } };
+  const uniforms = { ...U, uSwayAmp: { value: swayAmp }, uCarpet: { value: tex.carpet }, uBark: { value: tex.bark }, uLodFade: { value: new THREE.Vector3(0, 1, 0) } };
   if (mode === 'cards') Object.assign(uniforms, { uCards: { value: tex.cards }, uCardFade: { value: new THREE.Vector2(60, 100) } });
   const defines = mode === 'blades' ? { BLADES: '' } : mode === 'cards' ? { CARDS: '' } : {};
   if (hinged) defines.SNAP = '';
@@ -408,6 +424,7 @@ function vegMaterial(swayAmp, mode, tex, hinged = false, opts = {}) {
     fragmentShader: VEG_FS,
     vertexColors: true,
     side: THREE.DoubleSide,
+    alphaToCoverage: !opts.depth,
   });
   // The same plant seen from the sun, for its shadow (its leaves still cut out and sway).
   if (!opts.depth) mat.userData.depth = vegMaterial(swayAmp, mode, tex, hinged, { depth: true });
@@ -424,6 +441,13 @@ const chunkOf = (x, z) => (Math.floor(z / CHUNK) + CH_OFF) * CH_N + Math.floor(x
  * Which chunks to draw from a camera, nearest first. chunks: [{x, z, y, h}] (centre, mean height,
  * height span); frustum: THREE.Frustum or null; maxD: farthest draw distance.
  */
+/** Metres around the cross-fade band where a tree is in both lists (the camera moves between refreshes). */
+const LOD_MARGIN = 6;
+/** The band where a near model dissolves into its far model, from hiD × 0.8 to hiD. */
+export function lodBand(hiD) { return [hiD * 0.8, hiD]; }
+/** Which lists a plant at distance d goes in: near model, far model, or both in the band. */
+export function lodLists(d, hiD) { return { hi: d < hiD + LOD_MARGIN, lo: d > hiD * 0.8 - LOD_MARGIN }; }
+
 export function visibleChunks(chunks, cx, cy, cz, frustum, maxD, sphere = new THREE.Sphere()) {
   const out = [];
   const R = CHUNK * 0.7072;
@@ -506,7 +530,7 @@ export function createVegetation(items, hf, quality) {
       return mesh;
     };
     T.hi = mk(geos[type].hi);
-    T.lo = mk(geos[type].lo);
+    T.lo = mk(geos[type].lo, vegMaterial(SWAY[type], BLADE_TYPES.has(type) ? 'blades' : 'plain', tex, HINGED.has(type)));
     T.triHi = geos[type].hi.attributes.position.count / 3;
     T.triLo = geos[type].lo ? geos[type].lo.attributes.position.count / 3 : 0;
     T.triCards = geos[type].cards ? geos[type].cards.attributes.position.count / 3 : 0;
@@ -522,7 +546,7 @@ export function createVegetation(items, hf, quality) {
   let maxCull = 0;
   for (const type of typeNames) maxCull = Math.max(maxCull, FLORA[type].cull);
 
-  let lodMul = quality.lodMul || 1, timer = 0;
+  let lodMul = quality.lodMul || 1, lodFade = quality.lodFade !== false, timer = 0;
   // Near plants out of view are kept while the sun casts shadows: theirs fall into the view.
   let keep2 = 0;
   const crowns = {};
@@ -530,8 +554,19 @@ export function createVegetation(items, hf, quality) {
   const frustum = new THREE.Frustum(), pm = new THREE.Matrix4(), dir = new THREE.Vector3();
   const stats = { instances: 0, tris: 0, chunks: 0, refreshes: 0 };
   // Leaves on the cards thin out over the last stretch before the far model takes over.
+  // And the near model (with its cards) dissolves into the far one over the band before it.
   function setCardFade() {
-    for (const [type, T] of Object.entries(types)) if (T.cards) T.cards.material.uniforms.uCardFade.value.set(FLORA[type].hi * lodMul * 0.6, FLORA[type].hi * lodMul * 0.97);
+    for (const [type, T] of Object.entries(types)) {
+      if (!T.hi) continue;
+      const [a, b] = lodBand(FLORA[type].hi * lodMul);
+      const m = lodFade ? 1 : 0;
+      T.hi.material.uniforms.uLodFade.value.set(a, b, m);
+      if (T.lo) T.lo.material.uniforms.uLodFade.value.set(a, b, -m);
+      if (T.cards) {
+        T.cards.material.uniforms.uCardFade.value.set(a * 0.75, b);
+        T.cards.material.uniforms.uLodFade.value.set(a, b, m);
+      }
+    }
   }
   setCardFade();
   const upload = (mesh, count) => {
@@ -565,7 +600,9 @@ export function createVegetation(items, hf, quality) {
       if (!T.hi) return;
       const f = FLORA[type];
       const hiD = f.hi * lodMul, cull = f.cull * (type === 'herbes' || !T.lo ? lodMul : Math.max(1, lodMul));
-      const hi2 = hiD * hiD, cull2 = cull * cull, thin = (f.thin || 1e9) * lodMul, thin2 = thin * thin;
+      // Without the cross-fade (bas), each plant is in one list only.
+      const hiIn = lodFade ? hiD + LOD_MARGIN : hiD, loIn = lodFade ? Math.max(0, hiD * 0.8 - LOD_MARGIN) : hiD;
+      const hi2 = hiIn * hiIn, lo2 = T.lo ? loIn * loIn : Infinity, cull2 = cull * cull, thin = (f.thin || 1e9) * lodMul, thin2 = thin * thin;
       let nh = 0, nl = 0;
       const W = wedge.on, R = (CROWN[type] || 1.5) * 1.4 + 2.5;
       const hm = T.hi.instanceMatrix.array, hc = T.hi.instanceColor.array;
@@ -578,11 +615,13 @@ export function createVegetation(items, hf, quality) {
           const dx = T.xz[i * 2] - cx, dz = T.xz[i * 2 + 1] - cz, d2 = dx * dx + dz * dz;
           if (d2 > cull2) continue;
           if (W && d2 > keep2 && (dx * wedge.nLx + dz * wedge.nLz < -R || dx * wedge.nRx + dz * wedge.nRz < -R)) continue;
+          // In the cross-fade band a plant is in both lists (see lodLists).
           if (d2 < hi2) {
             hm.set(T.mat.subarray(i * 16, i * 16 + 16), nh * 16);
             hc.set(T.col.subarray(i * 3, i * 3 + 3), nh * 3);
             nh++;
-          } else if (lm) {
+          }
+          if (lm && d2 > lo2) {
             let k = 1;
             if (d2 > thin2) {
               const keep = thin2 / d2;
@@ -609,7 +648,7 @@ export function createVegetation(items, hf, quality) {
   return {
     group,
     stats,
-    setQuality(qq) { lodMul = qq.lodMul || 1; last.x = 1e9; setCardFade(); },
+    setQuality(qq) { lodMul = qq.lodMul || 1; lodFade = qq.lodFade !== false; last.x = 1e9; setCardFade(); },
     /** Near models and leaf cards: what casts the sun's shadows (their materials carry a depth variant). */
     casters() { return Object.values(types).flatMap((T) => [T.hi, T.cards]).filter(Boolean); },
     /** Keep the plants within r metres of the camera even out of view (0: only what is in view). */

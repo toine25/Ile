@@ -52,8 +52,30 @@ describe('plant geometry', () => {
     }
   });
 
-  it('builds the big canopies from many leafy clumps', () => {
-    for (const type of ['feuillu', 'fromager', 'acacia', 'baobab', 'figuier']) expect(leafTris(geos[type].hi), type).toBeGreaterThanOrEqual(650);
+  it('builds the big canopies from leaves around a shaded leafy heart, the far ones from many clumps', () => {
+    expect(leafTris(geos.baobab.hi)).toBeGreaterThanOrEqual(650);
+    for (const type of ['feuillu', 'fromager', 'acacia', 'figuier']) {
+      expect(leafTris(geos[type].hi), `${type} heart`).toBeGreaterThanOrEqual(80);
+      expect(leafTris(geos[type].lo), `${type} far`).toBeGreaterThanOrEqual(100);
+    }
+  });
+
+  it('grows the big crowns on branches carrying many leaf clusters', () => {
+    for (const type of ['feuillu', 'fromager', 'figuier', 'acacia']) expect(geos[type].cards.attributes.position.count / 6, type).toBeGreaterThanOrEqual(130);
+  });
+
+  it('lets leaves, not leafy balls, draw the outline of a crown, on branches that reach out to them', () => {
+    const p95 = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length * 0.95)] || 0; };
+    for (const type of ['feuillu', 'fromager', 'figuier', 'acacia']) {
+      const { hi, cards } = geos[type];
+      const r = (g, keep) => { const p = g.attributes.position.array, u = g.attributes.aUV.array, l = g.attributes.aLeaf.array, out = [];
+        for (let i = 0; i < l.length; i++) if (keep(u[i * 2], l[i])) out.push(Math.hypot(p[i * 3], p[i * 3 + 2])); return out; };
+      const leaves = p95(r(cards, () => true));
+      const balls = p95(r(hi, (u, l) => l > 0.5 && u === -1));
+      const wood = p95(r(hi, (u, l) => l < 0.5 && u <= -4 && u >= -5));
+      expect(balls, `${type} balls`).toBeLessThan(leaves * 0.8);
+      expect(wood, `${type} branches`).toBeGreaterThan(leaves * 0.5);
+    }
   });
 
   it('cuts palm, banana and fern leaves into their own shapes, and only those use cut-out blades', () => {
@@ -74,7 +96,7 @@ describe('plant geometry', () => {
     for (const [type, { cards }] of Object.entries(geos)) {
       if (!(type in want)) { expect(cards, type).toBeNull(); continue; }
       expect(tris(cards), type).toBeGreaterThanOrEqual(24);
-      expect(tris(cards), type).toBeLessThanOrEqual(300);
+      expect(tris(cards), type).toBeLessThanOrEqual(480);
       const u = cards.attributes.aUV.array, l = cards.attributes.aLeaf.array;
       for (let i = 0; i < l.length; i++) {
         const cell = Math.floor((u[i * 2] - CARD) / 2 + 1e-4);

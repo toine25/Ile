@@ -175,25 +175,55 @@ function crownColor(k, P) {
   return mix(k.bottom, k.top, clamp01(h * 0.7 + depth * 0.45 - 0.12));
 }
 
-function clump(B, rand, p, r, detail, k, sq, cards) {
-  const g = new THREE.IcosahedronGeometry(r, detail);
+function clump(B, rand, p, r, detail, k, sq, cards, core = false) {
+  // With boughs, the leafy ball is only the shaded heart of the clump: smaller and darker, the
+  // leaves on the twigs around it make its outline.
+  // With boughs only the crown's heart stays a leafy ball, smaller and darker; the leaves on the
+  // twigs make everything else.
+  const rb = k.boughs ? r * 0.72 : r;
+  if (k.boughs && !core) { boughs(B, rand, k, p, r, crownNormal(k, p)); return; }
+  const g = new THREE.IcosahedronGeometry(rb, detail);
   const pos = g.attributes.position, off = rand() * 100;
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i) / r, y = pos.getY(i) / r, z = pos.getZ(i) / r;
+    const x = pos.getX(i) / rb, y = pos.getY(i) / rb, z = pos.getZ(i) / rb;
     const n = 1 + 0.2 * Math.sin(x * 3.1 + off) * Math.sin(y * 2.7 + off * 0.5) * Math.sin(z * 3.3 + off * 1.3);
-    pos.setXYZ(i, x * r * n, y * r * n * sq, z * r * n);
+    pos.setXYZ(i, x * rb * n, y * rb * n * sq, z * rb * n);
   }
   g.translate(p.x, p.y, p.z);
-  B.geo(g, (P) => crownColor(k, P), () => k.sway, 1,
+  const dim = k.boughs ? 0.86 : 1;
+  B.geo(g, (P) => scl(crownColor(k, P), dim), () => k.sway, 1,
     (P) => P.clone().sub(p).normalize().lerp(crownNormal(k, P), 0.45).addScaledVector(UP, 0.12).normalize());
-  // Leaf sprays rooted just under the clump's outer side, slanting out past it: they give the
-  // crown real leaves at its edges.
   if (!k.C) return;
   const out = crownNormal(k, p);
+  if (k.boughs && !core) { boughs(B, rand, k, p, r, out); return; }
+  // Leaf sprays rooted just under the clump's outer side, slanting out past it: they give the
+  // crown real leaves at its edges.
   for (let t = 0; t < cards; t++) {
     const d = out.clone().multiplyScalar(0.9).add(V(rand() * 2 - 1, rand() * 2 - 1, rand() * 2 - 1)).normalize();
-    const base = p.clone().add(V(d.x * r * 0.8, d.y * r * 0.8 * sq, d.z * r * 0.8));
+    const base = p.clone().add(V(d.x * rb * 0.8, d.y * rb * 0.8 * sq, d.z * rb * 0.8));
     leafCard(k.C, rand, k, base, crownNormal(k, base).lerp(d, 0.4).normalize(), k.cardSize * (0.8 + rand() * 0.4), k.cardOut);
+  }
+}
+
+/**
+ * A bough from the top of the trunk (k.boughs.from) out to a clump at p, then twigs fanning out of
+ * the clump, each carrying leaf sprays along its outer part.
+ */
+function boughs(B, rand, k, p, r, out) {
+  const o = k.boughs, wood = () => o.wood;
+  const sw = (P) => k.sway * clamp01(P.distanceTo(o.from) / (k.R * 1.1)) ** 1.5;
+  const mid = o.from.clone().lerp(p, 0.55).add(V(0, k.R * 0.12 * k.sy, 0));
+  const br = Math.min(0.09, k.R * 0.022);
+  tube(B, [o.from, mid, p], br, br * 0.45, 4, wood, sw);
+  for (let i = 0; i < o.twigs; i++) {
+    const d = out.clone().add(V(rand() * 2 - 1, rand() * 1.4 - 0.5, rand() * 2 - 1).multiplyScalar(0.75)).normalize();
+    const L = r * (1.05 + rand() * 0.35);
+    const q = p.clone().addScaledVector(d, L);
+    tube(B, [p, q], br * 0.4, br * 0.12, 3, wood, sw);
+    for (let j = 0; j < o.per; j++) {
+      const at = p.clone().lerp(q, 0.3 + (0.7 * (j + rand() * 0.6)) / o.per);
+      leafCard(k.C, rand, k, at, crownNormal(k, at).lerp(d, 0.5).normalize(), k.cardSize * o.size * (0.75 + rand() * 0.45), k.cardOut);
+    }
   }
 }
 
@@ -220,8 +250,10 @@ function leafCard(C, rand, k, base, n, size, out) {
 function crown(B, rand, c, R, o) {
   const k = { c, R, sy: o.sy ?? 0.75, top: o.top || scl(o.col, 1.35), bottom: o.bottom || scl(o.col, 0.52), sway: o.sway ?? 0.8 };
   if (o.C) Object.assign(k, { C: o.C, cell: o.cell, cardSize: o.cardSize ?? 1.2, cardOut: o.cardOut ?? 0.55 });
+  // Near view with boughs: branches from the trunk top (o.from) out to the clumps, twigs and leaves.
+  if (o.C && o.twigs) k.boughs = { from: o.from || V(c.x, c.y - R * k.sy * 0.75, c.z), twigs: o.twigs, per: o.per ?? 6, size: o.twigSize ?? 0.8, wood: o.wood || [0.36, 0.28, 0.2] };
   const detail = o.detail ?? 1, n = o.n ?? 9, rc = o.rc ?? R * 0.45, lowY = o.lowY ?? -0.35, csq = o.csq ?? 0.85;
-  clump(B, rand, c, R * (o.core ?? 0.74), o.coreDetail ?? detail, k, k.sy, o.coreCards ?? 0);
+  clump(B, rand, c, R * (o.core ?? 0.74), o.coreDetail ?? detail, k, k.sy, o.coreCards ?? 0, true);
   const reach = R - rc * 0.55;
   for (let i = 0; i < n; i++) {
     const y = 1 - ((i + 0.5) / n) * (1 - lowY), rr = Math.sqrt(Math.max(0, 1 - y * y)), a = i * 2.39996 + rand() * 0.5;
@@ -360,7 +392,7 @@ function acacia(lod, C) {
     tube(B, curve(lod ? 3 : 1, (t) => V(Math.cos(a) * 2.0 * t, 2.6 + 1.7 * t - 0.3 * t * t, Math.sin(a) * 2.0 * t)), 0.12, 0.06, lod ? 5 : 3, wood, sway);
   }
   const col = [0.42, 0.54, 0.21];
-  if (lod) crown(B, rand, V(0, 4.7, 0), 3.3, { col, top: [0.6, 0.68, 0.3], sy: 0.3, n: 10, rc: 1.35, csq: 0.55, lowY: 0.05, sway: 0.7, ...withCards(C, 'acacia', 5, 1.4, 0.25) });
+  if (lod) crown(B, rand, V(0, 4.7, 0), 3.3, { col, top: [0.6, 0.68, 0.3], sy: 0.3, n: 10, rc: 1.35, csq: 0.55, lowY: 0.05, sway: 0.7, ...withCards(C, 'acacia', 5, 1.4, 0.25, { twigs: 4, per: 5, from: V(0, 3.9, 0) }) });
   else crown(B, rand, V(0, 4.6, 0), 3.3, { col, top: [0.6, 0.68, 0.3], sy: 0.3, n: 4, rc: 1.4, csq: 0.55, lowY: 0.1, detail: 0, coreDetail: 1, sway: 0.7 });
   return B.build();
 }
@@ -429,7 +461,7 @@ function fromager(lod, C) {
           (s) => mix([0.25, 0.45, 0.18], [0.75, 0.32, 0.28], s * s), () => sw, 0.3, BLADE.plain);
       }
     }
-    crown(B, rand, V(0, H + 2.4, 0), 6.4, { col, top: [0.34, 0.6, 0.25], sy: 0.5, n: 13, rc: 2.3, lowY: -0.15, sway: 0.8, ...withCards(C, 'fromager', 5, 2.0, 0.45) });
+    crown(B, rand, V(0, H + 2.4, 0), 6.4, { col, top: [0.34, 0.6, 0.25], sy: 0.5, n: 13, rc: 2.3, lowY: -0.15, sway: 0.8, ...withCards(C, 'fromager', 5, 2.0, 0.45, { twigs: 3, per: 5, from: V(0, H + 0.4, 0), wood: [0.5, 0.46, 0.38] }) });
   }
   else crown(B, rand, V(0, H + 2.2, 0), 6.4, { col, top: [0.32, 0.58, 0.24], sy: 0.5, n: 6, rc: 2.5, lowY: 0, detail: 0, coreDetail: 1 });
   return B.build();
@@ -554,7 +586,7 @@ function feuillu(lod, C) {
       tube(B, [V(Math.cos(a) * 0.2, 0.3, Math.sin(a) * 0.2), V(Math.cos(a) * 0.7, -0.05, Math.sin(a) * 0.7)], 0.17, 0.05, 4, wood, () => 0);
     }
     lianas(B, C, rand, [[0.5, 1.9, 6.3, 0.6], [2.2, 1.7, 6.0, 2.4], [4.1, 1.8, 6.1, 1.2]], sway, CARD_CELLS.broad);
-    crown(B, rand, V(0, 7.0, 0), 3.0, { col, top, sy: 0.82, n: 9, rc: 1.35, sway: 0.8, ...withCards(C, 'feuillu', 5, 1.3, 0.55) });
+    crown(B, rand, V(0, 7.0, 0), 3.0, { col, top, sy: 0.82, n: 9, rc: 1.35, sway: 0.8, ...withCards(C, 'feuillu', 5, 1.3, 0.55, { twigs: 4, per: 6, from: V(0.15, 4.6, 0) }) });
   } else crown(B, rand, V(0, 6.8, 0), 3.0, { col, top, sy: 0.82, n: 5, rc: 1.5, detail: 0, coreDetail: 0, core: 0.8 });
   return B.build();
 }
@@ -689,7 +721,7 @@ function figuier(lod, C) {
         (P) => s0 * Math.max(0, P.y / top.y), (t) => 1 + Math.max(0, t - 0.85) * 6);
     }
     lianas(B, C, rand, [[0.3, 3.0, H + 0.8, 0.5], [2.4, 3.4, H + 0.9, 3.5], [4.3, 2.8, H + 0.7, 1.4]], sway, CARD_CELLS.tropical);
-    crown(B, rand, V(0, H + 1.6, 0), 5.8, { col, top: [0.36, 0.62, 0.26], sy: 0.46, n: 9, rc: 2.2, lowY: -0.1, sway: 0.75, ...withCards(C, 'figuier', 5, 1.9, 0.45) });
+    crown(B, rand, V(0, H + 1.6, 0), 5.8, { col, top: [0.36, 0.62, 0.26], sy: 0.46, n: 9, rc: 2.2, lowY: -0.1, sway: 0.75, ...withCards(C, 'figuier', 5, 1.9, 0.45, { twigs: 4, per: 6, from: V(0, H - 0.5, 0) }) });
   } else crown(B, rand, V(0, H + 1.5, 0), 5.8, { col, top: [0.32, 0.58, 0.24], sy: 0.46, n: 5, rc: 2.4, lowY: 0, detail: 0, coreDetail: 1 });
   return B.build();
 }

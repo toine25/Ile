@@ -44,4 +44,9 @@ describe('natural light', () => {
     expect(s.slice(s.indexOf('const VEG_FS'), s.indexOf('// Textures are painted once'))).toMatch(/if \(uLeafFx > 0\.5[^)]*\)[\s\S]*leafTransmit\(/);
     expect(readFileSync('src/main.js', 'utf8')).toContain('U.uLeafFx.value = quality.leafFx');
   });
+  it('frays the outline of the leafy balls with leaf shapes, so no smooth ball shows', () => {
+    const s = readFileSync('src/world/vegetation.js', 'utf8');
+    const canopy = s.slice(s.indexOf('} else if (canopy) {'), s.indexOf('// Other wood (buttress roots'));
+    expect(canopy).toMatch(/float rim2 = [^;]*dFdx\(vWorld\)[\s\S]*discard/);
+  });
 });

@@ -101,42 +101,60 @@ function twig(cv, pts, r0, r1, lum) {
 
 const path = (n, f) => Array.from({ length: n + 1 }, (_, i) => f(i / n));
 
-/** Leaf sprays for the canopy cards, 2×2 cells of 256 px. */
+/**
+ * Leaf sprays for the canopy cards, 2×2 cells of 512 px. Each spray is drawn in units of 1/256 of
+ * its cell (S pixels each), so the shapes stay put if the atlas size changes.
+ */
 export function paintCards() {
-  const cv = new Canvas(512, false, [0.62, 1, 0.5, 0]);
+  const S = 2, CELL = 256 * S;
+  const cv = new Canvas(2 * CELL, false, [0.62, 1, 0.5, 0]);
+  // Drawing helpers in cell units: positions are already mapped by P, sizes are scaled here.
+  const lf = (x, y, ang, L, W, lum, hue, o) => leaf(cv, x, y, ang, L * S, W * S, lum, hue, o && { ...o, soft: (o.soft || 0.5) * S });
+  const tw = (pts, r0, r1, lum) => twig(cv, pts, r0 * S, r1 * S, lum);
   const cell = (c, fn) => {
-    const x0 = (c % 2) * 256, y0 = Math.floor(c / 2) * 256;
-    cv.clip = [x0 + 1, y0, x0 + 254, y0 + 254];
-    fn((x, y) => [x0 + x, y0 + y]);
+    const x0 = (c % 2) * CELL, y0 = Math.floor(c / 2) * CELL;
+    cv.clip = [x0 + 1, y0, x0 + CELL - 2, y0 + CELL - 2];
+    fn((x, y) => [x0 + x * S, y0 + y * S]);
   };
 
-  // Broad leaves along a twig, alternating, smaller toward the tip, one leaf at the end.
+  // A rounded bunch of broad leaves at the end of a twig: they fan out every way, overlap and
+  // differ in size, tint and lightness, so a card reads as a clump of real leaves, not a frond.
   cell(CARD_CELLS.broad, (P) => {
-    const rand = mulberry32(31);
-    const tw = (t) => P(128 + 16 * Math.sin(t * 2.2) * t, 3 + 200 * t);
-    twig(cv, path(8, tw), 3.4, 1.4, 0.55);
-    for (let i = 0; i < 11; i++) {
-      const t = 0.08 + 0.075 * i, side = i % 2 ? 1 : -1;
-      const [x, y] = tw(t);
-      const L = (100 - 50 * t) * (0.88 + rand() * 0.24);
-      leaf(cv, x, y, Math.PI / 2 + side * (1.05 - 0.55 * t + (rand() - 0.5) * 0.25), L, L * 0.3, 0.8 + rand() * 0.25, rand());
+    const rand = mulberry32(31), R = (lo, hi) => lo + (hi - lo) * rand();
+    const cx = 128, cy = 100;
+    const stem = (x0, y0, x1, y1, w) => tw(path(4, (t) => P(x0 + (x1 - x0) * t + Math.sin(t * Math.PI) * R(-6, 6), y0 + (y1 - y0) * t)), w, w * 0.5, 0.5);
+    stem(128, 2, cx, cy, 3.4);
+    for (let i = 0; i < 6; i++) {
+      const a = Math.PI / 2 + (i - 2.5) * 0.62 + R(-0.15, 0.15), r = R(45, 75);
+      stem(cx, cy - R(0, 25), cx + Math.cos(a) * r, cy + Math.sin(a) * r, 1.5);
     }
-    const [x, y] = tw(0.9);
-    leaf(cv, x, y, Math.PI / 2 + 0.08, 60, 18, 0.95, rand());
+    const leaves = [];
+    for (let i = 0; i < 46; i++) {
+      const th = Math.PI / 2 + R(-2.4, 2.4), rb = R(8, 70);
+      const x = cx + Math.cos(th) * rb, y = cy + Math.sin(th) * rb * 0.9;
+      const dir = th + R(-0.45, 0.45), dx = Math.cos(dir), dy = Math.sin(dir);
+      // The longest leaf that still ends inside the cell.
+      const room = Math.min(dx > 0 ? (248 - x) / dx : dx < 0 ? (x - 8) / -dx : 1e3, dy > 0 ? (248 - y) / dy : dy < 0 ? (y - 8) / -dy : 1e3);
+      const len = Math.min(R(52, 82), room);
+      if (len < 24) continue;
+      leaves.push([x, y, dir, len, len * R(0.3, 0.42), R(0.7, 1.15), rand()]);
+    }
+    leaves.sort((u, v) => u[5] - v[5]);  // the lighter ones on top
+    for (const [x, y, dir, len, w, lum, hue] of leaves) { const [px, py] = P(x, y); lf(px, py, dir, len, w, lum, hue, { veins: 8 }); }
   });
 
   // Fine leaflets in pairs along side stalks (acacia, baobab).
   cell(CARD_CELLS.fine, (P) => {
     const rand = mulberry32(32);
     const ra = (t) => P(128 + 8 * Math.sin(t * 3), 3 + 225 * t);
-    twig(cv, path(8, ra), 2.4, 0.9, 0.5);
+    tw(path(8, ra), 2.4, 0.9, 0.5);
     const pinna = (x, y, ang, len, pairs) => {
       const ca = Math.cos(ang), sa = Math.sin(ang);
-      twig(cv, [[x, y], [x + ca * len, y + sa * len]], 1.4, 0.6, 0.5);
+      tw([[x, y], [x + ca * len * S, y + sa * len * S]], 1.4, 0.6, 0.5);
       for (let j = 0; j < pairs; j++) {
-        const s = 0.1 + (0.88 * j) / pairs, px = x + ca * len * s, py = y + sa * len * s;
+        const s = 0.1 + (0.88 * j) / pairs, px = x + ca * len * S * s, py = y + sa * len * S * s;
         const L = 27 * (1 - 0.3 * s);
-        for (const side of [-1, 1]) leaf(cv, px, py, ang + side * (1.25 + (rand() - 0.5) * 0.25), L, L * 0.21, 0.82 + rand() * 0.25, rand(), { veins: 3 });
+        for (const side of [-1, 1]) lf(px, py, ang + side * (1.25 + (rand() - 0.5) * 0.25), L, L * 0.21, 0.82 + rand() * 0.25, rand(), { veins: 3 });
       }
     };
     [0.1, 0.24, 0.38, 0.52, 0.66].forEach((t, k) => {
@@ -152,12 +170,12 @@ export function paintCards() {
     const rand = mulberry32(33);
     const twigs = [[P(128, 3), P(134, 190)], [P(128, 50), P(62, 175)], [P(128, 80), P(196, 190)]];
     for (const [[ax, ay], [bx, by]] of twigs) {
-      twig(cv, [[ax, ay], [bx, by]], 2.6, 1.2, 0.45);
+      tw([[ax, ay], [bx, by]], 2.6, 1.2, 0.45);
       const ang = Math.atan2(by - ay, bx - ax);
       for (let k = 0; k < 44; k++) {
         const s = 0.06 + 0.94 * (k / 44), side = k % 2 ? 1 : -1;
         const L = (54 + 18 * rand()) * (1 - 0.45 * s);
-        leaf(cv, ax + (bx - ax) * s, ay + (by - ay) * s, ang + side * (0.5 + 0.45 * rand()), L, 1.4, 0.75 + rand() * 0.3, rand(), { needle: true });
+        lf(ax + (bx - ax) * s, ay + (by - ay) * s, ang + side * (0.5 + 0.45 * rand()), L, 1.4, 0.75 + rand() * 0.3, rand(), { needle: true });
       }
     }
   });
@@ -168,8 +186,8 @@ export function paintCards() {
     const [x, y] = P(128, 5);
     const fan = [[-0.95, 120], [-0.4, 190], [-0.13, 218], [0.15, 208], [0.42, 186], [0.95, 118]];
     for (const [a, L] of fan) {
-      twig(cv, [[x, y], [x + Math.cos(Math.PI / 2 + a) * 14, y + Math.sin(Math.PI / 2 + a) * 14]], 2.6, 2, 0.55);
-      leaf(cv, x, y, Math.PI / 2 + a + (rand() - 0.5) * 0.06, L, L * 0.22, 0.85 + rand() * 0.2, rand(), { veins: 11 });
+      tw([[x, y], [x + Math.cos(Math.PI / 2 + a) * 14 * S, y + Math.sin(Math.PI / 2 + a) * 14 * S]], 2.6, 2, 0.55);
+      lf(x, y, Math.PI / 2 + a + (rand() - 0.5) * 0.06, L, L * 0.22, 0.85 + rand() * 0.2, rand(), { veins: 11 });
     }
   });
   return cv.rgba();
