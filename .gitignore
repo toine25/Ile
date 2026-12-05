@@ -2,3 +2,9 @@ node_modules/
 dist/
 .superpowers/
 scratch/
+# Kept out of the public repo: previews sent in the chat, and locally installed Claude skills.
+/*.png
+/*.jpg
+/*.m4a
+.claude/
+skills-lock.json
