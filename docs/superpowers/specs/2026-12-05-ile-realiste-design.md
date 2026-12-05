@@ -15,6 +15,16 @@ Référence envoyée ensuite par l'utilisateur : une capture de Wuthering Waves,
   - des feuillages denses et nets.
 - **On ne vise pas son niveau exact.** Ce jeu est fait avec Unreal Engine pour consoles et PC, alors que l'île tourne dans un navigateur sur iPhone.
 
+**Look choisi par l'utilisateur (5 déc.) : « façon Wuthering Waves »**, vu sur le prototype avec ces réglages :
+- soleil bas et doré, ombres bleutées ;
+- feuilles lumineuses à contre-jour ;
+- halo ;
+- étalonnage bleu-or ;
+- image nette ;
+- rochers sculptés et fleurs qui brillent.
+
+Les valeurs sont dans le plan de l'étape 1 (`docs/superpowers/plans/2026-12-05-ile-realiste-etape1.md`).
+
 Un prototype jetable a servi à valider l'aspect (`scratch/spike-tree/`, hors du jeu). Ses rendus et une vidéo du vent ont été envoyés à l'utilisateur. Il contient :
 - un arbre feuillu : tronc à contreforts, deux niveaux de branches, 1 920 bouquets de feuilles ;
 - un cocotier, de l'herbe et un ciel avec nuages ;
