@@ -8,7 +8,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
 /** The look chosen on the prototype (« façon Wuthering Waves »). */
-export const GRADE = { sharpen: 1.0, saturation: 1.25, contrast: 1.2, shadows: [-0.025, 0.0, 0.05], highlights: [0.06, 0.028, -0.045], vignette: 0.55 };
+export const GRADE = { sharpen: 1.6, saturation: 1.3, contrast: 1.32, shadows: [-0.025, 0.0, 0.05], highlights: [0.06, 0.028, -0.045], vignette: 0.55 };
 export const BLOOM = { strength: 0.42, radius: 0.45, threshold: 1.0 };
 
 /** 'direct' (no float targets), 'grade' (bas) or 'bloom+grade' (moyen, haut). */
