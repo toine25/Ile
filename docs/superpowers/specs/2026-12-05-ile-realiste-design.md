@@ -5,6 +5,21 @@ Demande de l'utilisateur, mot pour mot : « Améliore le réalisme de l'eau des 
 
 Style choisi : **« réaliste naturel »**. Les arbres sont faits de milliers de feuilles fines, l'écorce est texturée, le vent souffle par rafales, l'eau reflète et laisse voir le fond, la lumière est douce. Les couleurs tropicales restent vives. L'explorateur et les animaux sont affinés pour ne pas détonner.
 
+Référence envoyée ensuite par l'utilisateur : une capture de Wuthering Waves, avec ce message : « Voilà le genre de graphisme poussé que je souhaite avoir ».
+- **On vise son ambiance** :
+  - une lumière dorée et contrastée ;
+  - les ombres du soleil qui passent à travers les feuillages ;
+  - un halo doux sur ce qui brille ;
+  - des couleurs étalonnées comme au cinéma ;
+  - un ciel avec des nuages ;
+  - des feuillages denses et nets.
+- **On ne vise pas son niveau exact.** Ce jeu est fait avec Unreal Engine pour consoles et PC, alors que l'île tourne dans un navigateur sur iPhone.
+
+Un prototype jetable a servi à valider l'aspect (`scratch/spike-tree/`, hors du jeu). Ses rendus et une vidéo du vent ont été envoyés à l'utilisateur. Il contient :
+- un arbre feuillu : tronc à contreforts, deux niveaux de branches, 1 920 bouquets de feuilles ;
+- un cocotier, de l'herbe et un ciel avec nuages ;
+- les ombres du soleil, le halo, l'étalonnage et le vent.
+
 Ce qu'on voit aujourd'hui :
 - les feuillages sont des boules à facettes (icosaèdres de détail 0 à 1, plus quelques cartes de feuilles) ;
 - les troncs et les rochers ont des faces marquées ;
@@ -71,6 +86,15 @@ Ce qu'on voit aujourd'hui :
 - **Troncs, tiges et racines** : plus de côtés de près, normales lisses.
 - **Terrain** : sable fin avec rides, terre et herbe détaillées de près, transitions douces. Plus aucune facette visible.
 - **Ombres de contact** : creux plus sombres au pied des arbres, sous les rochers et dans les feuillages, mis dans les couleurs des sommets.
+- **Ombres du soleil** (qualités moyen et haut).
+  - De vraies ombres portées autour de l'explorateur, grâce à une carte d'ombre qui le suit.
+  - Les feuilles y sont découpées, le bord est adouci et les ombres bougent avec le vent.
+  - Plus loin, et en qualité bas, le sol reste assombri sous les feuillages.
+- **Rendu final « cinéma »**.
+  - Un halo doux (bloom) sur le soleil, l'eau et les reflets.
+  - Un étalonnage : contraste, saturation mesurée, ombres un peu froides, lumières chaudes et léger vignettage.
+  - En qualité bas : l'étalonnage seul, sans halo.
+- **Ciel** : un dégradé, un soleil avec son halo et des nuages de beau temps qui défilent lentement.
 
 ### Étape 2 : arbres réalistes et vent
 - **Arbres feuillus** (feuillu, fromager, figuier, acacia, baobab, pin, hibiscus, laurier des nuages, buisson…) :
@@ -111,7 +135,9 @@ Ce qu'on voit aujourd'hui :
 
 ## Mes choix (à corriger si besoin)
 - Ordre des étapes : lumière, puis arbres, puis eau, puis personnages. La lumière vient d'abord, parce que tout le reste en dépend.
-- Pas de vraies ombres portées pour chaque arbre : trop coûteux sur iPhone pour une jungle dense. Le sol sous les feuillages est assombri (carte de couvert existante) et les pieds d'arbres ont des ombres de contact.
+- Les ombres portées du soleil se limitent à une zone autour de l'explorateur, en qualités moyen et haut, pour rester fluide sur iPhone.
+  - Au-delà, le sol sous les feuillages est assombri (carte de couvert existante) et les pieds d'arbres ont des ombres de contact.
+  - La zone se fond sans bord visible.
 - Reflet de l'île dans l'eau en qualité « haut » seulement.
 - Les arbres lointains sont des images préparées au démarrage, invisibles en tant que telles grâce au fondu.
 - La jungle garde le même nombre d'arbres (leurs emplacements comptent pour le jeu). Seul leur détail baisse avec la distance.
