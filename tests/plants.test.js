@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildPlantGeometries, BLADE_TYPES, BLADE, CARD, CARD_TYPES, HINGED } from '../src/world/plants.js';
+import { buildPlantGeometries, BLADE_TYPES, BLADE, CARD, CARD_TYPES, HINGED, tubeSides } from '../src/world/plants.js';
 import { CARD_CELLS } from '../src/world/leafTextures.js';
 
 const geos = buildPlantGeometries();
@@ -10,6 +10,31 @@ const uvKinds = (g) => {
   for (let i = 0; i < u.length; i += 2) kinds.add(u[i] >= 0 ? Math.floor(u[i] / 2) * 2 : u[i]);
   return kinds;
 };
+
+const smoothAtSharedVertices = (g) => {
+  const p = g.attributes.position.array, n = g.attributes.normal.array, seen = new Map();
+  for (let i = 0; i < p.length; i += 3) {
+    const k = `${p[i].toFixed(4)},${p[i + 1].toFixed(4)},${p[i + 2].toFixed(4)}`;
+    if (!seen.has(k)) { seen.set(k, i); continue; }
+    const j = seen.get(k);
+    if (Math.hypot(n[i] - n[j], n[i + 1] - n[j + 1], n[i + 2] - n[j + 2]) > 1e-3) return false;
+  }
+  return true;
+};
+
+describe('smooth surfaces', () => {
+  it('rocks are one smooth surface with no facets', () => {
+    expect(smoothAtSharedVertices(geos.rocher.hi)).toBe(true);
+    expect(smoothAtSharedVertices(geos.rocher.lo)).toBe(true);
+    expect(tris(geos.rocher.hi)).toBeGreaterThanOrEqual(600);
+  });
+  it('gives thick trunks more sides up close', () => {
+    expect(tubeSides(0.3, 7, true)).toBe(14);
+    expect(tubeSides(0.22, 7, true)).toBe(11);
+    expect(tubeSides(0.05, 4, true)).toBe(4);
+    expect(tubeSides(0.3, 4, false)).toBe(4);
+  });
+});
 
 describe('plant geometry', () => {
   it('gives every vertex a blade/bark coordinate', () => {
@@ -22,7 +47,7 @@ describe('plant geometry', () => {
 
   it('stays within the iPhone triangle budget', () => {
     for (const [type, { hi, lo }] of Object.entries(geos)) {
-      expect(tris(hi), `${type} hi`).toBeLessThanOrEqual(1800);
+      expect(tris(hi), `${type} hi`).toBeLessThanOrEqual(2600);
       if (lo) expect(tris(lo), `${type} lo`).toBeLessThanOrEqual(280);
     }
   });

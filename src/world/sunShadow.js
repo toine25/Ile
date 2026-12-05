@@ -55,6 +55,9 @@ export function createSunShadow(renderer, level) {
     U.uShadowMap.value = null;
     if (!cfg) return;
     const depthTexture = new THREE.DepthTexture(cfg.size, cfg.size);
+    // Compared in hardware with bilinear filtering: smooth shadow edges.
+    depthTexture.compareFunction = THREE.LessEqualCompare;
+    depthTexture.minFilter = depthTexture.magFilter = THREE.LinearFilter;
     target = new THREE.WebGLRenderTarget(cfg.size, cfg.size, { depthTexture, depthBuffer: true });
     cam.left = cam.bottom = -cfg.radius;
     cam.right = cam.top = cfg.radius;

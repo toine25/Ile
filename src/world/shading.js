@@ -27,6 +27,8 @@ export const U = {
   uShadowOn: { value: 0 },
   uShadowFocus: { value: new THREE.Vector4(0, 0, 40, 0) }, // x, z, radius, strength
   uShadowTexel: { value: 1 / 1024 },
+  uFoot: { value: null },                       // shade at the plants' feet (feet.js)
+  uFootBox: { value: new THREE.Vector3(0, 0, 0) }, // its corner x, z (half a texel in) and half-size
 };
 
 export const COMMON_GLSL = /* glsl */ `
@@ -49,11 +51,13 @@ uniform float uErupt;
 uniform vec4 uFire;
 uniform vec4 uTorch;
 uniform sampler2D uCanopy;
-uniform sampler2D uShadowMap;
+uniform sampler2DShadow uShadowMap;
 uniform mat4 uShadowMat;
 uniform float uShadowOn;
 uniform vec4 uShadowFocus;
 uniform float uShadowTexel;
+uniform sampler2D uFoot;
+uniform vec3 uFootBox;
 
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -73,7 +77,8 @@ float shadowNear(vec3 p) {
   float d = distance(p.xz, uShadowFocus.xy);
   return (1.0 - smoothstep(0.8 * uShadowFocus.z, uShadowFocus.z, d)) * uShadowFocus.w;
 }
-// How much sun reaches a point (1 = full sun, 0 = in a shadow): soft 3×3 lookups in the shadow map.
+// How much sun reaches a point (1 = full sun, 0 = in a shadow): 3×3 filtered depth comparisons
+// (each one bilinear, so the shadow edges have no stair steps).
 float sunShadowAt(vec3 p, vec3 n) {
   float k = shadowNear(p);
   if (k <= 0.0) return 1.0;
@@ -82,7 +87,7 @@ float sunShadowAt(vec3 p, vec3 n) {
   if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0 || q.z > 1.0) return 1.0;
   float z = q.z - 0.0015, lit = 0.0, st = uShadowTexel * 1.2;
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++)
-    lit += step(z, texture2D(uShadowMap, q.xy + vec2(float(i), float(j)) * st).r);
+    lit += texture(uShadowMap, vec3(q.xy + vec2(float(i), float(j)) * st, z));
   return mix(1.0, lit / 9.0, k);
 }
 // Natural light: a soft wrapped sun with no band edge, a cool sky from above and a warm bounce
@@ -117,6 +122,13 @@ vec3 fireGlow(vec3 p, vec3 n) {
   if (uFire.w > 0.0) g += fireOne(uFire, p, n);
   if (uTorch.w > 0.0) g += fireOne(uTorch, p, n);
   return vec3(1.0, 0.58, 0.26) * g * (0.12 + 0.88 * uNight);
+}
+// Shade where a trunk or a rock meets the ground (0 none … 1 full), near the explorer only.
+float footShade(vec2 xz) {
+  if (uFootBox.z <= 0.0) return 0.0;
+  vec2 uv = (xz - (uFootBox.xy - uFootBox.z)) / (2.0 * uFootBox.z);
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
+  return texture2D(uFoot, uv).r;
 }
 // How closed the leaf roof is over a ground spot (0 open sky … 1 jungle canopy).
 float canopyAt(vec2 xz) { return texture2D(uCanopy, xz / 1536.0 + 0.5).r; }

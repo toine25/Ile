@@ -156,7 +156,24 @@ void main() {
   float cover = vWorld.y > 0.3 ? canopyAt(vWorld.xz) : 0.0;
   // The forest floor under a closed canopy: darker, mossier, with leaf litter.
   col = mix(col, col * vec3(0.78, 0.8, 0.62) + vec3(0.04, 0.03, 0.0), cover * 0.6);
-  vec3 lit = natLight(col, nrm, vWorld, vOcc, leafSun(vWorld, cover), leafSky(cover)) + col * fireGlow(vWorld, nrm);
+  // Up close: ripples on the sand, a fine speckle on soil and grass, a dark wet band at the shore.
+  float dist = length(vWorld - cameraPosition);
+  float near = 1.0 - smoothstep(40.0, 60.0, dist);
+  float wet = 0.0;
+  if (near > 0.0 && vWorld.y > -0.3) {
+    float sand = (1.0 - smoothstep(1.2, 3.0, vWorld.y)) * smoothstep(0.8, 0.92, nrm.y);
+    vec2 rd = vec2(0.94, 0.34);
+    float ph = dot(vWorld.xz, rd) * 9.0 + vnoise(vWorld.xz * 0.7) * 4.0;
+    nrm = normalize(nrm + vec3(rd.x, 0.0, rd.y) * cos(ph) * 0.18 * sand * near);
+    float sp = vnoise(vWorld.xz * 3.1) * 0.6 + vnoise(vWorld.xz * 9.7) * 0.4;
+    col *= 1.0 + 0.2 * (sp - 0.5) * near * (1.0 - 0.6 * sand);
+    wet = smoothstep(-0.05, 0.05, vWorld.y) * (1.0 - smoothstep(0.3, 0.5, vWorld.y)) * near;
+    col *= 1.0 - 0.28 * wet;
+  }
+  // Darker ground where trunks and rocks meet it.
+  float occl = vOcc * (1.0 - 0.45 * footShade(vWorld.xz));
+  vec3 lit = natLight(col, nrm, vWorld, occl, leafSun(vWorld, cover), leafSky(cover)) + col * fireGlow(vWorld, nrm);
+  lit += natSpec(nrm, vWorld, 0.5) * wet;
   if (vWorld.y < 0.0) {
     float depth = -vWorld.y;
     float c = caustic(vWorld.xz * 0.16, uTime * 1.2) + 0.6 * caustic(vWorld.xz * 0.31 + 3.0, uTime * 1.6);
@@ -169,7 +186,7 @@ void main() {
     lit += vec3(1.0, 0.36, 0.1) * lg * (0.12 + 0.88 * uNight + 0.9 * uErupt) * 0.85;
   }
   lit += glow;
-  gl_FragColor = vec4(applyFog(lit, length(vWorld - cameraPosition)), 1.0);
+  gl_FragColor = vec4(applyFog(lit, dist), 1.0);
 }`;
 
 /** Build the terrain mesh from the heightfield, covering [-extent, extent]². */

@@ -7,6 +7,7 @@ import { createDayCycle } from './game/daycycle.js';
 import { U } from './world/shading.js';
 import { createSunShadow } from './world/sunShadow.js';
 import { createPost } from './world/post.js';
+import { createFootMap } from './world/feet.js';
 import { createOcean, makeHeightTexture, waveHeightAt } from './world/ocean.js';
 import { createPlayerState, stepPlayer } from './player/movement.js';
 import { createPlayerModel } from './player/model.js';
@@ -75,6 +76,7 @@ async function init() {
   const canopy = createCanopyMap(items);
   U.uCanopy.value = canopy.tex;
   const colliders = buildColliders(items);
+  const feet = createFootMap(items);
   scene.add(vegetation.group);
   await setLoad('Les herbes ondulent…', 0.85);
   const grassMask = makeGrassMask(hf);
@@ -581,6 +583,7 @@ async function init() {
     haze += (hz - haze) * Math.min(1, dt * 0.4);
     U.uHaze.value.set(U.uFogColor.value.r * 0.72 + 0.03, U.uFogColor.value.g * 0.9 + 0.05, U.uFogColor.value.b * 0.62, haze * 0.3);
     grass.update(camera.position, follow.yaw);
+    feet.update(player.pos[0], player.pos[2]);
     sunShadow.update(player.pos, U.uLightDir.value.toArray(), U.uSunColor.value.toArray(), U.uNight.value);
     sunShadow.render(scene);
     post.render();

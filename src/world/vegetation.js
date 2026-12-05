@@ -207,6 +207,11 @@ float vnoise3(vec3 p) {
   return mix(mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), u.x), mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), u.x), u.y),
              mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), u.x), mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), u.x), u.y), u.z);
 }
+float fb4(vec3 p) {
+  float s = 0.0, a = 0.5;
+  for (int i = 0; i < 4; i++) { s += a * vnoise3(p); p = p * 2.03 + 1.7; a *= 0.5; }
+  return s / 0.9375;
+}
 float bayer2(vec2 a) { a = floor(a); return fract(dot(a, vec2(0.5, a.y * 0.75))); }
 float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
 // Bark: light plates, dark furrows, pale lichen, and moss on the surfaces that face the sky.
@@ -235,7 +240,7 @@ void main() {
   float kindU = vUV.x;
   float dist = length(rel);
   vec3 albedo = vColor;
-  float shift = 0.0, occl = 1.0, glow = 0.0;
+  float shift = 0.0, occl = 1.0, glow = 0.0, gloss = 0.0;
 #ifdef CARDS
   // A painted leaf spray from the atlas (2×2 cells). Its coverage is kept up in the smaller
   // mipmaps, then the leaves thin out toward the distance where the tree swaps to its far model.
@@ -301,11 +306,26 @@ void main() {
     float st = vnoise3(vLocal * vec3(9.0, 0.9, 9.0)) * 0.7 + vnoise3(vLocal * 4.0) * 0.3;
     albedo *= mix(1.0, mix(0.84, 1.08, st), near);
   } else if (kindU < -1.5) {
-    // Stone: mottled grey, faint cracks.
+    // Stone: mottled grey; up close a fine relief that catches the light, thin cracks, moss on top
+    // and a faint sheen on the bare rock.
     float m = vnoise3(vLocal * 2.4) * 0.6 + vnoise3(vLocal * 7.0) * 0.4;
     albedo *= mix(1.0, mix(0.82, 1.12, m), near);
-    float crack = smoothstep(0.035, 0.0, abs(vnoise3(vLocal * vec3(3.0, 5.0, 3.0)) - 0.5));
-    albedo *= 1.0 - crack * 0.25 * near;
+    float rn = 1.0 - smoothstep(20.0, 40.0, dist);  // the fine relief only within 40 m
+    if (rn > 0.0) {
+      vec3 p = vWorld * 1.7;
+      float b = fb4(p);
+      vec2 e = vec2(0.035, 0.0);
+      vec3 g = vec3(fb4(p + e.xyy) - b, fb4(p + e.yxy) - b, fb4(p + e.yyx) - b) / e.x;
+      vec3 n0 = n;
+      n = normalize(n0 - 0.32 * rn * (g - n0 * dot(g, n0)));
+      // Thin cracks, only in some places on the stone.
+      float crack = (1.0 - smoothstep(0.0, 0.022, abs(fb4(p * 1.6 + 5.0) - 0.5))) * smoothstep(0.5, 0.68, fb4(p * 0.8 + 2.0));
+      albedo *= 1.0 - 0.45 * crack * rn;
+      occl = 1.0 - 0.3 * crack * rn;
+      float moss = smoothstep(0.62, 0.9, n0.y + (vnoise3(p * 0.6 + 9.0) - 0.5) * 0.9) * rn;
+      albedo = mix(albedo, vec3(0.3, 0.42, 0.16) * (0.8 + 0.4 * b), moss * 0.7);
+      gloss = 0.12 * (1.0 - moss) * rn;
+    }
   } else if (canopy) {
     // Canopy clumps: a carpet of painted leaves wrapped over them (projected from three sides);
     // further away, broad soft clusters that catch the light in patches.
@@ -336,6 +356,7 @@ void main() {
   float cover = canopyAt(vOrigin.xz) * (1.0 - smoothstep(7.0, 17.0, vWorld.y - vOrigin.y));
   float sun = leafSun(vWorld, cover);
   vec3 col = natLightShift(albedo, n, vWorld, occl, shift, sun, leafSky(cover)) + albedo * fireGlow(vWorld, n);
+  if (gloss > 0.0) col += natSpec(n, vWorld, gloss);
   float back = pow(max(dot(-V, uLightDir), 0.0), 3.0);
   col += albedo * uSunColor * back * vLeaf * 0.55 * sun;
   float rim = pow(1.0 - max(dot(n, V), 0.0), 3.0);

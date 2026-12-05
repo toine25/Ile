@@ -17,6 +17,10 @@ describe('natural light', () => {
       expect(s, f).not.toMatch(/toonLightK|toonLight\(|vegLight\(/);
     }
   });
+  it('filters the shadow edges in hardware, with no stair steps', () => {
+    expect(COMMON_GLSL).toContain('uniform sampler2DShadow uShadowMap;');
+    expect(readFileSync('src/world/sunShadow.js', 'utf8')).toMatch(/compareFunction = THREE\.LessEqualCompare[\s\S]*LinearFilter/);
+  });
   it('skips the camera dither in the shadow pass', async () => {
     const s = readFileSync('src/world/vegetation.js', 'utf8');
     expect(s).toMatch(/#ifndef DEPTH[\s\S]*bayer4\(gl_FragCoord\.xy\)[\s\S]*#endif/);

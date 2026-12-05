@@ -10,6 +10,7 @@
 //   x ≥ 8 : a leaf card, x = CARD + 2 × cell + u, y = v (0 where the spray's twig starts).
 import * as THREE from 'three';
 import { mulberry32 } from './noise.js';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CARD_CELLS } from './leafTextures.js';
 
 export const BLADE = { none: -1, stone: -2, smooth: -3, bark: -4, glow: -6, palm: 0, banana: 2, fern: 4, plain: 6 };
@@ -91,11 +92,19 @@ const scl = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const smooth01 = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 
+// True while the near model (hi) is being built: thick trunks get more sides there.
+let NEAR = false;
+/** How many sides a tube gets: up close, about one every 13 cm around a thick trunk (at most 14). */
+export function tubeSides(r0, seg, near) {
+  return near ? Math.min(14, Math.max(seg, Math.ceil(r0 * 48))) : seg;
+}
+
 /**
  * Tapered tube along a path; radius r0 → r1 (times rFn(t) if given); colFn(t, ring) gives colour.
  * kind BLADE.bark wraps the bark texture around it (twice around, tiles 1.2 times taller than wide).
  */
 function tube(B, path, r0, r1, seg, colFn, swayFn, rFn, kind = BLADE.bark) {
+  seg = tubeSides(r0, seg, NEAR);
   const rings = [], along = [0];
   for (let i = 1; i < path.length; i++) along.push(along[i - 1] + path[i].distanceTo(path[i - 1]));
   const tileV = 1 / (1.2 * Math.PI * Math.max(r0, 0.03));
@@ -562,14 +571,36 @@ function arbremort(lod) {
   return B.build();
 }
 
+// 3D value noise for shaping rocks (smooth, deterministic).
+const h3 = (x, y, z) => { const v = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return v - Math.floor(v); };
+function vn3(x, y, z) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+  let xf = x - xi, yf = y - yi, zf = z - zi;
+  xf = xf * xf * (3 - 2 * xf); yf = yf * yf * (3 - 2 * yf); zf = zf * zf * (3 - 2 * zf);
+  const L = (a, b, t) => a + (b - a) * t, c = (i, j, k) => h3(xi + i, yi + j, zi + k);
+  return L(L(L(c(0, 0, 0), c(1, 0, 0), xf), L(c(0, 1, 0), c(1, 1, 0), xf), yf), L(L(c(0, 0, 1), c(1, 0, 1), xf), L(c(0, 1, 1), c(1, 1, 1), xf), yf), zf);
+}
+function fbm3(x, y, z) {
+  let s = 0, a = 0.5;
+  for (let i = 0; i < 5; i++) { s += a * vn3(x, y, z); x = x * 2.03 + 1.7; y = y * 2.03 + 1.7; z = z * 2.03 + 1.7; a *= 0.5; }
+  return s;
+}
+
+/** A boulder: one smooth indexed surface, lumpy, then shaved flat in a few places like chiselled stone. */
 function rocher(lod) {
-  const B = new Builder();
-  const g = new THREE.IcosahedronGeometry(1, lod ? 1 : 0);
-  const pos = g.attributes.position;
+  const B = new Builder(), rand = mulberry32(40);
+  let g = new THREE.IcosahedronGeometry(1, lod ? 5 : 1);
+  g.deleteAttribute('normal');
+  g.deleteAttribute('uv');
+  g = mergeVertices(g);
+  const cuts = Array.from({ length: 6 }, () => [V(rand() * 2 - 1, rand() * 1.2 - 0.2, rand() * 2 - 1).normalize(), 0.62 + rand() * 0.23]);
+  const pos = g.attributes.position, q = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-    const k = 1 + 0.22 * Math.sin(x * 4.1 + 1) * Math.cos(z * 3.7) + 0.1 * Math.sin(y * 5.3);
-    pos.setXYZ(i, x * k * 1.3, Math.max(-0.3, y * k * 0.7) + 0.25, z * k);
+    q.fromBufferAttribute(pos, i);
+    const big = fbm3(q.x * 1.2 + 3.1, q.y * 1.2, q.z * 1.2) - 0.5, small = fbm3(q.x * 4.5 + 3.1, q.y * 4.5, q.z * 4.5) - 0.5;
+    q.multiplyScalar(1 + big * 0.7 + small * 0.14);
+    for (const [n, o] of cuts) { const h = q.dot(n) - o; if (h > 0) q.addScaledVector(n, -h * 0.88); }
+    pos.setXYZ(i, q.x * 1.3, Math.max(-0.3, q.y * 0.7) + 0.25, q.z);
   }
   g.computeVertexNormals();
   B.geo(g, (P) => mix([0.44, 0.42, 0.39], [0.66, 0.63, 0.58], Math.min(1, P.y * 0.8 + 0.3)), () => 0, 0, null, [BLADE.stone, 0]);
@@ -861,7 +892,10 @@ export function buildPlantGeometries() {
   const out = {};
   for (const [type, fn] of Object.entries(BUILDERS)) {
     const C = CARD_TYPES.has(type) ? new Builder() : null;
-    out[type] = { hi: fn(true, C), lo: NO_LO.has(type) ? null : fn(false, null), cards: C ? C.build() : null };
+    NEAR = true;
+    const hi = fn(true, C);
+    NEAR = false;
+    out[type] = { hi, lo: NO_LO.has(type) ? null : fn(false, null), cards: C ? C.build() : null };
   }
   return out;
 }
