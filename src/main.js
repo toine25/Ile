@@ -6,6 +6,7 @@ import { createSky, skyState, applySkyToUniforms } from './world/sky.js';
 import { createDayCycle } from './game/daycycle.js';
 import { U } from './world/shading.js';
 import { createSunShadow } from './world/sunShadow.js';
+import { createPost } from './world/post.js';
 import { createOcean, makeHeightTexture, waveHeightAt } from './world/ocean.js';
 import { createPlayerState, stepPlayer } from './player/movement.js';
 import { createPlayerModel } from './player/model.js';
@@ -50,7 +51,7 @@ const tick = () => new Promise((r) => setTimeout(r, 20));
 const setLoad = async (text, f) => { loadText.textContent = text; loadBar.style.width = `${Math.round(f * 100)}%`; await tick(); };
 
 async function init() {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: TEST });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: TEST });
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
   renderer.setClearColor(0x0b4f8a);
   const scene = new THREE.Scene();
@@ -133,6 +134,9 @@ async function init() {
   for (const g of [landmarks.group, structs.group, res.group, fauna.group, model.group]) sunShadow.addCaster(g);
   const shadowKeep = () => vegetation.setShadowKeep(quality.shadow ? quality.shadow.radius * 0.4 : 0);
   shadowKeep();
+  // The cinema finish: halo on moyen and haut, grade everywhere (drawn directly without float targets).
+  let level = 'moyen';
+  const post = createPost(renderer, scene, camera, level);
   const traces = createTraces(scene, env, (x, z) => { const g = env.height(x, z); return g > 0.05 && biomeAt(x, z, g) === 'plage'; });
   // Sound: starts with the first touch (iOS rule), follows the explorer, can be switched off.
   const audio = createAudio({ on: !(saved && saved.settings && saved.settings.sound === false) });
@@ -199,6 +203,7 @@ async function init() {
     app.style.transform = view.rotated ? `translateX(${W}px) rotate(90deg)` : 'none';
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.pixelRatio));
     renderer.setSize(view.w, view.h, false);
+    post.setSize(view.w, view.h, renderer.getPixelRatio());
     camera.aspect = view.w / view.h;
     camera.fov = 58;
     camera.updateProjectionMatrix();
@@ -372,8 +377,10 @@ async function init() {
   window.addEventListener('orientationchange', () => setTimeout(resize, 250));
   resize();
 
-  function applyQuality(level) {
+  function applyQuality(name) {
+    level = name;
     quality = QUALITY[level];
+    post.setLevel(level);
     resize();
     ocean.setResolution(quality.oceanRes);
     grass.setQuality(quality);
@@ -576,7 +583,7 @@ async function init() {
     grass.update(camera.position, follow.yaw);
     sunShadow.update(player.pos, U.uLightDir.value.toArray(), U.uSunColor.value.toArray(), U.uNight.value);
     sunShadow.render(scene);
-    renderer.render(scene, camera);
+    post.render();
     requestAnimationFrame(frame);
   }
 
