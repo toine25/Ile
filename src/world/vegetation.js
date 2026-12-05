@@ -209,13 +209,6 @@ float vnoise3(vec3 p) {
 }
 float bayer2(vec2 a) { a = floor(a); return fract(dot(a, vec2(0.5, a.y * 0.75))); }
 float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
-// toonLight with the light band shifted, so leaf clusters catch the sun in patches.
-vec3 vegLight(vec3 albedo, vec3 n, float occl, float shift, float sunK, float ambK) {
-  float ndl = dot(n, uLightDir) + shift;
-  float d = smoothstep(-0.08, 0.22, ndl) * 0.62 + smoothstep(0.35, 0.65, ndl) * 0.38;
-  vec3 hemi = mix(uAmbient * 0.5, uAmbient * 0.78 + uSkyTop * 0.1, n.y * 0.5 + 0.5);
-  return albedo * (hemi * occl * ambK + uSunColor * d * mix(0.75, 1.0, occl) * sunK);
-}
 // Bark: light plates, dark furrows, pale lichen, and moss on the surfaces that face the sky.
 vec3 barkPaint(vec3 albedo, vec4 b, vec3 n, float near, out float occl) {
   albedo *= mix(1.0, mix(0.45, 1.3, b.r), near);
@@ -331,7 +324,7 @@ void main() {
   // Under the canopy the light is dim and flecked; the crowns up in the sun are not.
   float cover = canopyAt(vOrigin.xz) * (1.0 - smoothstep(7.0, 17.0, vWorld.y - vOrigin.y));
   float sun = leafSun(vWorld, cover);
-  vec3 col = vegLight(albedo, n, occl, shift, sun, leafSky(cover)) + albedo * fireGlow(vWorld, n);
+  vec3 col = natLightShift(albedo, n, vWorld, occl, shift, sun, leafSky(cover)) + albedo * fireGlow(vWorld, n);
   float back = pow(max(dot(-V, uLightDir), 0.0), 3.0);
   col += albedo * uSunColor * back * vLeaf * 0.55 * sun;
   float rim = pow(1.0 - max(dot(n, V), 0.0), 3.0);
@@ -682,7 +675,7 @@ varying float vCover;
 void main() {
   vec3 V = normalize(cameraPosition - vWorld);
   float sun = leafSun(vWorld, vCover);
-  vec3 col = toonLightK(vColor, normalize(vN), 1.0, sun, leafSky(vCover)) + vColor * fireGlow(vWorld, normalize(vN));
+  vec3 col = natLight(vColor, normalize(vN), vWorld, 1.0, sun, leafSky(vCover)) + vColor * fireGlow(vWorld, normalize(vN));
   col += vColor * uSunColor * pow(max(dot(-V, uLightDir), 0.0), 3.0) * 0.4 * sun;
   gl_FragColor = vec4(applyFog(col, length(vWorld - cameraPosition)), 1.0);
 }`;

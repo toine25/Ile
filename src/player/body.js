@@ -359,12 +359,11 @@ void main() {
   // In the jungle the explorer walks through shade and flecks of sun, like the plants around.
   float cover = canopyAt(uPlayer.xz);
   float sun = leafSun(vWorld, cover);
-  vec3 col = toonLightK(alb, n, 1.0, sun, leafSky(cover)) + alb * fireGlow(vWorld, n);
+  vec3 col = natLight(alb, n, vWorld, 1.0, sun, leafSky(cover)) + alb * fireGlow(vWorld, n);
   float rim = pow(1.0 - max(dot(n, V), 0.0), 3.0);
   col += (uSunColor * 0.4 + uSkyTop * 0.12) * rim * 0.5;
   // Wet skin and cloth shine a little after a swim.
-  vec3 h = normalize(uLightDir + V);
-  col += uSunColor * pow(max(dot(n, h), 0.0), 40.0) * (0.05 + 0.35 * uWet);
+  col += natSpec(n, vWorld, 0.15 + 0.6 * uWet);
   gl_FragColor = vec4(applyFog(col, length(vWorld - cameraPosition)), 1.0);
 }`;
 

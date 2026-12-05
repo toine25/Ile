@@ -55,15 +55,28 @@ float vnoise(vec2 p) {
   return mix(mix(hash12(i), hash12(i + vec2(1, 0)), u.x),
              mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), u.x), u.y);
 }
-// Two soft light bands + hemisphere ambient: painterly, not flat. sunK and ambK dim the sun and
-// the sky light (shade under the leaves).
-vec3 toonLightK(vec3 albedo, vec3 n, float occl, float sunK, float ambK) {
-  float ndl = dot(n, uLightDir);
-  float d = smoothstep(-0.08, 0.22, ndl) * 0.62 + smoothstep(0.35, 0.65, ndl) * 0.38;
-  vec3 hemi = mix(uAmbient * 0.5, uAmbient * 0.78 + uSkyTop * 0.1, n.y * 0.5 + 0.5);
-  return albedo * (hemi * occl * ambK + uSunColor * d * mix(0.75, 1.0, occl) * sunK);
+// How much sun reaches a point (1 = full sun, 0 = in a shadow). The sun shadow map fills it.
+float sunShadowAt(vec3 p, vec3 n) { return 1.0; }
+// Natural light: a soft wrapped sun with no band edge, a cool sky from above and a warm bounce
+// from the ground. sunK and ambK dim the sun and the sky light (shade under the leaves); shift
+// moves the terminator so leaf clusters catch the sun in patches.
+vec3 natLightShift(vec3 albedo, vec3 n, vec3 p, float occl, float shift, float sunK, float ambK) {
+  float ndl = dot(n, uLightDir) + shift;
+  float wrap = clamp((ndl + 0.3) / 1.3, 0.0, 1.0);
+  vec3 sky = uAmbient * 0.6 + uSkyTop * 0.3;
+  vec3 bounce = uAmbient * vec3(0.55, 0.47, 0.38);
+  vec3 hemi = mix(bounce, sky, n.y * 0.5 + 0.5);
+  float sun = sunK * sunShadowAt(p, n);
+  return albedo * (hemi * occl * ambK + uSunColor * wrap * mix(0.7, 1.0, occl) * sun);
 }
-vec3 toonLight(vec3 albedo, vec3 n, float occl) { return toonLightK(albedo, n, occl, 1.0, 1.0); }
+vec3 natLight(vec3 albedo, vec3 n, vec3 p, float occl, float sunK, float ambK) {
+  return natLightShift(albedo, n, p, occl, 0.0, sunK, ambK);
+}
+// A light shiny reflection on what is smooth or wet (gloss 0 dull … 1 glossy).
+vec3 natSpec(vec3 n, vec3 p, float gloss) {
+  vec3 h = normalize(uLightDir + normalize(cameraPosition - p));
+  return uSunColor * pow(max(dot(n, h), 0.0), 8.0 + 56.0 * gloss) * gloss * 0.35 * sunShadowAt(p, n);
+}
 // Warm light from the closest fire and the held torch, strongest at night (multiply by the albedo).
 float fireOne(vec4 f, vec3 p, vec3 n) {
   vec3 d = f.xyz - p;
@@ -129,7 +142,7 @@ void main() {
   vec3 n = normalize(vN);
   if (!gl_FrontFacing) n = -n;
   vec3 V = normalize(cameraPosition - vWorld);
-  vec3 col = toonLight(vColor, n, 1.0) + vColor * fireGlow(vWorld, n);
+  vec3 col = natLight(vColor, n, vWorld, 1.0, 1.0, 1.0) + vColor * fireGlow(vWorld, n);
   float rim = pow(1.0 - max(dot(n, V), 0.0), 3.0);
   col += (uSunColor * 0.35 + uSkyTop * 0.1) * rim * 0.45;
   col = mix(col, vColor * 1.4, uEmissive);
