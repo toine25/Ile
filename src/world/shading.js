@@ -29,6 +29,7 @@ export const U = {
   uShadowTexel: { value: 1 / 1024 },
   uFoot: { value: null },                       // shade at the plants' feet (feet.js)
   uFootBox: { value: new THREE.Vector3(0, 0, 0) }, // its corner x, z (half a texel in) and half-size
+  uFootFocus: { value: new THREE.Vector4(0, 0, 0, 0) }, // explorer x, z; the shade fades out between z and w metres
 };
 
 export const COMMON_GLSL = /* glsl */ `
@@ -58,6 +59,7 @@ uniform vec4 uShadowFocus;
 uniform float uShadowTexel;
 uniform sampler2D uFoot;
 uniform vec3 uFootBox;
+uniform vec4 uFootFocus;
 
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -128,7 +130,8 @@ float footShade(vec2 xz) {
   if (uFootBox.z <= 0.0) return 0.0;
   vec2 uv = (xz - (uFootBox.xy - uFootBox.z)) / (2.0 * uFootBox.z);
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
-  return texture2D(uFoot, uv).r;
+  // Faded around the explorer, inside the painted box: nothing pops in when the map is repainted.
+  return texture2D(uFoot, uv).r * (1.0 - smoothstep(uFootFocus.z, uFootFocus.w, distance(xz, uFootFocus.xy)));
 }
 // How closed the leaf roof is over a ground spot (0 open sky … 1 jungle canopy).
 float canopyAt(vec2 xz) { return texture2D(uCanopy, xz / 1536.0 + 0.5).r; }

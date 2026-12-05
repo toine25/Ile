@@ -31,7 +31,13 @@ export function paintFeet(items, cx, cz, res = 128, ext = 32) {
   return out;
 }
 
-/** The foot-shade map: uniforms uFoot / uFootBox, repainted once the explorer has moved 8 m. */
+/** How far the explorer walks before the map is repainted (m). */
+const REPAINT = 8;
+
+/**
+ * The foot-shade map: uniforms uFoot / uFootBox, repainted once the explorer has moved REPAINT m.
+ * The shade fades out before ext − REPAINT − one texel, a circle that always lies inside the painted box.
+ */
 export function createFootMap(items, res = 128, ext = 32) {
   const tex = new THREE.DataTexture(new Uint8Array(res * res), res, res, THREE.RedFormat, THREE.UnsignedByteType);
   tex.magFilter = tex.minFilter = THREE.LinearFilter;
@@ -41,9 +47,11 @@ export function createFootMap(items, res = 128, ext = 32) {
   return {
     tex,
     update(x, z) {
-      if (Math.hypot(x - lx, z - lz) < 8) return;
-      // Snap the centre to the texel grid so the shade does not slide when the map is repainted.
       const step = (2 * ext) / res;
+      // One texel of margin for the half-texel shift of the box below.
+      U.uFootFocus.value.set(x, z, ext - REPAINT - step - 6, ext - REPAINT - step);
+      if (Math.hypot(x - lx, z - lz) < REPAINT) return;
+      // Snap the centre to the texel grid so the shade does not slide when the map is repainted.
       lx = Math.round(x / step) * step;
       lz = Math.round(z / step) * step;
       tex.image.data.set(paintFeet(items, lx, lz, res, ext));
