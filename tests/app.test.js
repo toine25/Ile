@@ -41,7 +41,7 @@ describe('home-screen app', () => {
 
 describe('offline app', async () => {
   const { shouldRegister, updateNote } = await import('../src/app/pwa.js');
-  const { PRECACHE, FONT_CSS, fontFiles } = await import('../src/app/sw.js');
+  const { PRECACHE, FONT_CSS, fontFiles, freshUrl } = await import('../src/app/sw.js');
 
   it('registers the worker only on its own secure page', () => {
     expect(shouldRegister({ framed: false, secure: true, hasSW: true })).toBe(true);
@@ -65,5 +65,10 @@ describe('offline app', async () => {
     expect(h).toContain(`href="${FONT_CSS}"`);
     const css = "@font-face { src: url(https://fonts.gstatic.com/s/fredoka/v1/a.woff2) format('woff2'); }\n@font-face { src: url(https://fonts.gstatic.com/s/fredoka/v1/b.woff2) format('woff2'); }";
     expect(fontFiles(css)).toEqual(['https://fonts.gstatic.com/s/fredoka/v1/a.woff2', 'https://fonts.gstatic.com/s/fredoka/v1/b.woff2']);
+  });
+
+  it('fetches each file of a new version past any cache, under its own name', () => {
+    expect(freshUrl('game.js', 'ab12')).toBe('game.js?v=ab12');
+    expect(freshUrl('./', 'ab12')).toBe('./?v=ab12');
   });
 });

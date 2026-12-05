@@ -28,11 +28,28 @@ async function keepFonts() {
   } catch { /* offline at install: the font comes later */ }
 }
 
+/**
+ * The address a file of this version is fetched from: the version in the query gets past the
+ * browser's and the hosting's caches (GitHub Pages keeps files up to 10 minutes), so a new worker
+ * never stores an old game.js under its new version. It is stored under its plain name.
+ */
+export function freshUrl(u, version) {
+  return `${u}?v=${version}`;
+}
+
+async function precache() {
+  const c = await caches.open(CACHE);
+  await Promise.all(PRECACHE.map(async (u) => {
+    const r = await fetch(new Request(freshUrl(u, VERSION), { cache: 'reload' }));
+    if (!r.ok) throw new Error(`${u}: ${r.status}`);
+    await c.put(u, r);
+  }));
+}
+
 const sw = typeof self !== 'undefined' && self.registration ? self : null;
 if (sw) {
   sw.addEventListener('install', (e) => {
-    e.waitUntil(caches.open(CACHE).then((c) => c.addAll(PRECACHE.map((u) => new Request(u, { cache: 'reload' }))))
-      .then(keepFonts).then(() => sw.skipWaiting()));
+    e.waitUntil(precache().then(keepFonts).then(() => sw.skipWaiting()));
   });
   sw.addEventListener('activate', (e) => {
     e.waitUntil(caches.keys()
