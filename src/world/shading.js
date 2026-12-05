@@ -27,6 +27,7 @@ export const U = {
   uShadowOn: { value: 0 },
   uShadowFocus: { value: new THREE.Vector4(0, 0, 40, 0) }, // x, z, radius, strength
   uShadowTexel: { value: 1 / 1024 },
+  uLeafFx: { value: 1 },                        // leaves glow against the sun (off on bas)
   uFoot: { value: null },                       // shade at the plants' feet (feet.js)
   uFootBox: { value: new THREE.Vector3(0, 0, 0) }, // its corner x, z (half a texel in) and half-size
   uFootFocus: { value: new THREE.Vector4(0, 0, 0, 0) }, // explorer x, z; the shade fades out between z and w metres
@@ -57,6 +58,7 @@ uniform mat4 uShadowMat;
 uniform float uShadowOn;
 uniform vec4 uShadowFocus;
 uniform float uShadowTexel;
+uniform float uLeafFx;
 uniform sampler2D uFoot;
 uniform vec3 uFootBox;
 uniform vec4 uFootFocus;
@@ -95,23 +97,36 @@ float sunShadowAt(vec3 p, vec3 n) {
 // Natural light: a soft wrapped sun with no band edge, a cool sky from above and a warm bounce
 // from the ground. sunK and ambK dim the sun and the sky light (shade under the leaves); shift
 // moves the terminator so leaf clusters catch the sun in patches.
-vec3 natLightShift(vec3 albedo, vec3 n, vec3 p, float occl, float shift, float sunK, float ambK) {
+// The same light, with the sun shadow already looked up (sh = sunShadowAt(p, n)), so a pixel that
+// also needs it for its sheen or its glow looks it up only once.
+vec3 natLightSh(vec3 albedo, vec3 n, vec3 p, float occl, float shift, float sunK, float ambK, float sh) {
   float ndl = dot(n, uLightDir) + shift;
   float wrap = clamp((ndl + 0.3) / 1.3, 0.0, 1.0);
   vec3 sky = uAmbient * 0.72 + uSkyTop * 0.28;
   vec3 bounce = uAmbient * vec3(0.62, 0.54, 0.44);
   vec3 hemi = mix(bounce, sky, n.y * 0.5 + 0.5);
   // Near the explorer the real shadows take over from the drifting flecks under the leaves.
-  float sun = mix(sunK, 1.0, shadowNear(p)) * sunShadowAt(p, n);
+  float sun = mix(sunK, 1.0, shadowNear(p)) * sh;
   return albedo * (hemi * occl * ambK + uSunColor * wrap * mix(0.7, 1.0, occl) * sun);
+}
+vec3 natLightShift(vec3 albedo, vec3 n, vec3 p, float occl, float shift, float sunK, float ambK) {
+  return natLightSh(albedo, n, p, occl, shift, sunK, ambK, sunShadowAt(p, n));
 }
 vec3 natLight(vec3 albedo, vec3 n, vec3 p, float occl, float sunK, float ambK) {
   return natLightShift(albedo, n, p, occl, 0.0, sunK, ambK);
 }
 // A light shiny reflection on what is smooth or wet (gloss 0 dull … 1 glossy).
-vec3 natSpec(vec3 n, vec3 p, float gloss) {
+vec3 natSpecSh(vec3 n, vec3 p, float gloss, float sh) {
   vec3 h = normalize(uLightDir + normalize(cameraPosition - p));
-  return uSunColor * pow(max(dot(n, h), 0.0), 8.0 + 56.0 * gloss) * gloss * 0.35 * sunShadowAt(p, n);
+  return uSunColor * pow(max(dot(n, h), 0.0), 8.0 + 56.0 * gloss) * gloss * 0.35 * sh;
+}
+vec3 natSpec(vec3 n, vec3 p, float gloss) { return natSpecSh(n, p, gloss, sunShadowAt(p, n)); }
+// The sun through a leaf seen against it: the leaf lights up yellow-green, a tight bright glow
+// around the sun and a wider soft one. sunLit: how much sun reaches the leaf (flecks × shadow).
+vec3 leafTransmit(vec3 albedo, vec3 V, float sunLit) {
+  float c = max(dot(-V, uLightDir), 0.0);
+  float lobe = pow(c, 5.0) * 1.3 + c * c * 0.4;
+  return (albedo * vec3(1.35, 1.45, 0.55) + vec3(0.03, 0.04, 0.0)) * uSunColor * lobe * sunLit;
 }
 // Warm light from the closest fire and the held torch, strongest at night (multiply by the albedo).
 float fireOne(vec4 f, vec3 p, vec3 n) {

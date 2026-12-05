@@ -355,11 +355,18 @@ void main() {
   // Under the canopy the light is dim and flecked; the crowns up in the sun are not.
   float cover = canopyAt(vOrigin.xz) * (1.0 - smoothstep(7.0, 17.0, vWorld.y - vOrigin.y));
   float sun = leafSun(vWorld, cover);
-  vec3 col = natLightShift(albedo, n, vWorld, occl, shift, sun, leafSky(cover)) + albedo * fireGlow(vWorld, n);
-  if (gloss > 0.0) col += natSpec(n, vWorld, gloss);
-  float back = pow(max(dot(-V, uLightDir), 0.0), 3.0);
-  col += albedo * uSunColor * back * vLeaf * 0.55 * sun;
+  // Each tree its own green: some yellower, some bluer.
+  albedo *= mix(vec3(1.0), mix(vec3(0.9, 1.0, 0.9), vec3(1.1, 1.04, 0.8), hash13(floor(vOrigin) + 0.5)), vLeaf);
+  float sh = sunShadowAt(vWorld, n);
+  vec3 col = natLightSh(albedo, n, vWorld, occl, shift, sun, leafSky(cover), sh) + albedo * fireGlow(vWorld, n);
   float rim = pow(1.0 - max(dot(n, V), 0.0), 3.0);
+  if (uLeafFx > 0.5 && vLeaf > 0.0) {
+    // Leaves against the sun light up, brightest at the thin edges of a crown (a little even in the
+    // shade of others); their wax sparkles.
+    float lit = mix(sun, 1.0, shadowNear(vWorld)) * mix(0.25, 1.0, sh);
+    col += (leafTransmit(albedo, V, lit) * (0.7 + 1.3 * rim) + natSpecSh(n, vWorld, 0.22, sh) * sun) * vLeaf;
+  }
+  if (gloss > 0.0) col += natSpecSh(n, vWorld, gloss, sh);
   col += uSunColor * rim * 0.12 * vLeaf;
   col = mix(col, albedo * (0.45 + 1.4 * uNight), glow * (0.3 + 0.65 * uNight));
   gl_FragColor = vec4(applyFog(col, dist * (1.0 - 0.6 * glow * uNight)), 1.0);
@@ -717,8 +724,11 @@ varying float vCover;
 void main() {
   vec3 V = normalize(cameraPosition - vWorld);
   float sun = leafSun(vWorld, vCover);
-  vec3 col = natLight(vColor, normalize(vN), vWorld, 1.0, sun, leafSky(vCover)) + vColor * fireGlow(vWorld, normalize(vN));
-  col += vColor * uSunColor * pow(max(dot(-V, uLightDir), 0.0), 3.0) * 0.4 * sun;
+  vec3 n = normalize(vN);
+  float sh = sunShadowAt(vWorld, n);
+  vec3 col = natLightSh(vColor, n, vWorld, 1.0, 0.0, sun, leafSky(vCover), sh) + vColor * fireGlow(vWorld, n);
+  // Blades against the sun light up too.
+  if (uLeafFx > 0.5) col += leafTransmit(vColor, V, mix(sun, 1.0, shadowNear(vWorld)) * mix(0.25, 1.0, sh)) * 0.8;
   gl_FragColor = vec4(applyFog(col, length(vWorld - cameraPosition)), 1.0);
 }`;
 

@@ -36,8 +36,8 @@ export const POOLS = [
 export const TERRACES = [{ id: 'ruines', x: 300, z: 60, r: 13, level: 18.5 }];
 
 export const QUALITY = {
-  bas:   { pixelRatio: 1,   grassRadius: 24, grassCount: 12000, densityMul: 0.5, oceanRes: 128, lodMul: 0.6, shadow: null },
-  moyen: { pixelRatio: 1.5, grassRadius: 36, grassCount: 30000, densityMul: 0.8, oceanRes: 192, lodMul: 1, shadow: { size: 1024, radius: 40 } },
-  haut:  { pixelRatio: 2,   grassRadius: 50, grassCount: 60000, densityMul: 1,   oceanRes: 256, lodMul: 1.4, shadow: { size: 2048, radius: 60 } },
+  bas:   { pixelRatio: 1,   grassRadius: 24, grassCount: 12000, densityMul: 0.5, oceanRes: 128, lodMul: 0.6, shadow: null, leafFx: 0 },
+  moyen: { pixelRatio: 1.5, grassRadius: 36, grassCount: 30000, densityMul: 0.8, oceanRes: 192, lodMul: 1, shadow: { size: 1024, radius: 40 }, leafFx: 1 },
+  haut:  { pixelRatio: 2,   grassRadius: 50, grassCount: 60000, densityMul: 1,   oceanRes: 256, lodMul: 1.4, shadow: { size: 2048, radius: 60 }, leafFx: 1 },
 };
 export const QUALITY_ORDER = ['bas', 'moyen', 'haut'];

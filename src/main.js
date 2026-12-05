@@ -388,6 +388,7 @@ async function init() {
     grass.setQuality(quality);
     vegetation.setQuality(quality);
     sunShadow.setLevel(quality.shadow);
+    U.uLeafFx.value = quality.leafFx;
     shadowKeep();
   }
   const monitor = createQualityMonitor('moyen', applyQuality);
