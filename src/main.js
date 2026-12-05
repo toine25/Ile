@@ -5,6 +5,7 @@ import { createTerrainMesh } from './world/terrainMesh.js';
 import { createSky, skyState, applySkyToUniforms } from './world/sky.js';
 import { createDayCycle } from './game/daycycle.js';
 import { U } from './world/shading.js';
+import { createSunShadow } from './world/sunShadow.js';
 import { createOcean, makeHeightTexture, waveHeightAt } from './world/ocean.js';
 import { createPlayerState, stepPlayer } from './player/movement.js';
 import { createPlayerModel } from './player/model.js';
@@ -126,6 +127,12 @@ async function init() {
   const player = createPlayerState(spawn.x, spawn.z, env);
   const model = createPlayerModel();
   scene.add(model.group, model.shadow);
+  // Sun shadows around the explorer (moyen and haut): plants, buildings, places, animals, themselves.
+  const sunShadow = createSunShadow(renderer, quality.shadow);
+  for (const m of vegetation.casters()) sunShadow.addCaster(m);
+  for (const g of [landmarks.group, structs.group, res.group, fauna.group, model.group]) sunShadow.addCaster(g);
+  const shadowKeep = () => vegetation.setShadowKeep(quality.shadow ? quality.shadow.radius * 0.4 : 0);
+  shadowKeep();
   const traces = createTraces(scene, env, (x, z) => { const g = env.height(x, z); return g > 0.05 && biomeAt(x, z, g) === 'plage'; });
   // Sound: starts with the first touch (iOS rule), follows the explorer, can be switched off.
   const audio = createAudio({ on: !(saved && saved.settings && saved.settings.sound === false) });
@@ -265,6 +272,7 @@ async function init() {
     look: () => [-Math.sin(follow.yaw), -Math.cos(follow.yaw)], rand: () => Math.random(),
     hand: () => play.hand,
   });
+  sunShadow.addCaster(hunt.group);
   const play = createPlay({
     player, model, day, inv, surv, res, structs, colliders, ground, water: landmarks.water,
     blocked: (x, z) => {
@@ -370,6 +378,8 @@ async function init() {
     ocean.setResolution(quality.oceanRes);
     grass.setQuality(quality);
     vegetation.setQuality(quality);
+    sunShadow.setLevel(quality.shadow);
+    shadowKeep();
   }
   const monitor = createQualityMonitor('moyen', applyQuality);
 
@@ -564,6 +574,8 @@ async function init() {
     haze += (hz - haze) * Math.min(1, dt * 0.4);
     U.uHaze.value.set(U.uFogColor.value.r * 0.72 + 0.03, U.uFogColor.value.g * 0.9 + 0.05, U.uFogColor.value.b * 0.62, haze * 0.3);
     grass.update(camera.position, follow.yaw);
+    sunShadow.update(player.pos, U.uLightDir.value.toArray(), U.uSunColor.value.toArray(), U.uNight.value);
+    sunShadow.render(scene);
     renderer.render(scene, camera);
     requestAnimationFrame(frame);
   }
@@ -576,7 +588,7 @@ async function init() {
   window.__ile = {
     ready: true,
     hf, day, player, follow, monitor, minimap, colliders, view, setMap, fauna, landmarks, disc, journal, toasts, save, model, traces, input, audio, vegetation, items, renderer, canopy, volcanoFx,
-    inv, surv, play, structs, res, bag, fire, openBag, hunt, groundAt: ground,
+    inv, surv, play, structs, res, bag, fire, openBag, hunt, groundAt: ground, sunShadow,
     applyQuality,
     setView(v) {
       free.track = v.track ? { id: v.track, off: v.off || [6, 2.5, 6] } : null;

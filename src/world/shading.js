@@ -21,6 +21,12 @@ export const U = {
   uFire: { value: new THREE.Vector4(0, 0, 0, 0) },  // the closest camp fire: x, y, z, strength (fire.js)
   uTorch: { value: new THREE.Vector4(0, 0, 0, 0) }, // the torch in the explorer's hand
   uCanopy: { value: null },  // canopy cover map (see canopy.js)
+  // Sun shadows around the explorer (sunShadow.js).
+  uShadowMap: { value: null },
+  uShadowMat: { value: new THREE.Matrix4() },
+  uShadowOn: { value: 0 },
+  uShadowFocus: { value: new THREE.Vector4(0, 0, 40, 0) }, // x, z, radius, strength
+  uShadowTexel: { value: 1 / 1024 },
 };
 
 export const COMMON_GLSL = /* glsl */ `
@@ -43,6 +49,11 @@ uniform float uErupt;
 uniform vec4 uFire;
 uniform vec4 uTorch;
 uniform sampler2D uCanopy;
+uniform sampler2D uShadowMap;
+uniform mat4 uShadowMat;
+uniform float uShadowOn;
+uniform vec4 uShadowFocus;
+uniform float uShadowTexel;
 
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -55,8 +66,25 @@ float vnoise(vec2 p) {
   return mix(mix(hash12(i), hash12(i + vec2(1, 0)), u.x),
              mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), u.x), u.y);
 }
-// How much sun reaches a point (1 = full sun, 0 = in a shadow). The sun shadow map fills it.
-float sunShadowAt(vec3 p, vec3 n) { return 1.0; }
+// How much the real sun shadows count at a point: full near the explorer, fading out toward the
+// edge of the shadow box, and with the sun's strength (none at night).
+float shadowNear(vec3 p) {
+  if (uShadowOn < 0.5) return 0.0;
+  float d = distance(p.xz, uShadowFocus.xy);
+  return (1.0 - smoothstep(0.8 * uShadowFocus.z, uShadowFocus.z, d)) * uShadowFocus.w;
+}
+// How much sun reaches a point (1 = full sun, 0 = in a shadow): soft 3×3 lookups in the shadow map.
+float sunShadowAt(vec3 p, vec3 n) {
+  float k = shadowNear(p);
+  if (k <= 0.0) return 1.0;
+  vec4 sc = uShadowMat * vec4(p + n * 0.08, 1.0);
+  vec3 q = sc.xyz / sc.w * 0.5 + 0.5;
+  if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0 || q.z > 1.0) return 1.0;
+  float z = q.z - 0.0015, lit = 0.0, st = uShadowTexel * 1.2;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++)
+    lit += step(z, texture2D(uShadowMap, q.xy + vec2(float(i), float(j)) * st).r);
+  return mix(1.0, lit / 9.0, k);
+}
 // Natural light: a soft wrapped sun with no band edge, a cool sky from above and a warm bounce
 // from the ground. sunK and ambK dim the sun and the sky light (shade under the leaves); shift
 // moves the terminator so leaf clusters catch the sun in patches.
@@ -66,7 +94,8 @@ vec3 natLightShift(vec3 albedo, vec3 n, vec3 p, float occl, float shift, float s
   vec3 sky = uAmbient * 0.6 + uSkyTop * 0.3;
   vec3 bounce = uAmbient * vec3(0.55, 0.47, 0.38);
   vec3 hemi = mix(bounce, sky, n.y * 0.5 + 0.5);
-  float sun = sunK * sunShadowAt(p, n);
+  // Near the explorer the real shadows take over from the drifting flecks under the leaves.
+  float sun = mix(sunK, 1.0, shadowNear(p)) * sunShadowAt(p, n);
   return albedo * (hemi * occl * ambK + uSunColor * wrap * mix(0.7, 1.0, occl) * sun);
 }
 vec3 natLight(vec3 albedo, vec3 n, vec3 p, float occl, float sunK, float ambK) {
@@ -151,13 +180,32 @@ void main() {
 
 /** Soft toon material for props, characters and animals (vertex colours, instancing-ready). */
 export function createToonMaterial(opts = {}) {
-  return new THREE.ShaderMaterial({
+  const mat = new THREE.ShaderMaterial({
     uniforms: { ...U, uEmissive: { value: opts.emissive || 0 } },
     vertexShader: TOON_VS,
     fragmentShader: TOON_FS,
     vertexColors: true,
     side: opts.doubleSide ? THREE.DoubleSide : THREE.FrontSide,
   });
+  mat.userData.depth = toonDepth();
+  return mat;
+}
+
+const DEPTH_VS = /* glsl */ `
+void main() {
+  mat4 m = modelMatrix;
+  #ifdef USE_INSTANCING
+  m = m * instanceMatrix;
+  #endif
+  gl_Position = projectionMatrix * viewMatrix * m * vec4(position, 1.0);
+}`;
+const DEPTH_FS = /* glsl */ `void main() { gl_FragColor = vec4(1.0); }`;
+let TOON_DEPTH = null;
+const toonDepth = () => TOON_DEPTH || (TOON_DEPTH = createToonDepthMaterial());
+
+/** What toon meshes (props, buildings, animals) draw in the sun's shadow pass: depth only. */
+export function createToonDepthMaterial() {
+  return new THREE.ShaderMaterial({ vertexShader: DEPTH_VS, fragmentShader: DEPTH_FS, side: THREE.DoubleSide });
 }
 
 const BLOB_FS = /* glsl */ `

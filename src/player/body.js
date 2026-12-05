@@ -367,6 +367,17 @@ void main() {
   gl_FragColor = vec4(applyFog(col, length(vWorld - cameraPosition)), 1.0);
 }`;
 
+// The body seen from the sun, for its shadow: skinned depth only.
+const DEPTH_VS = /* glsl */ `
+#include <skinning_pars_vertex>
+void main() {
+  vec3 transformed = vec3(position);
+  #include <skinbase_vertex>
+  #include <skinning_vertex>
+  gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(transformed, 1.0);
+}`;
+const DEPTH_FS = /* glsl */ `void main() { gl_FragColor = vec4(1.0); }`;
+
 /** {mesh, rig}: rig = createBones() result; the mesh is skinned to rig.list. */
 // The head is drawn 12% larger than life, the animated-film proportion: head vertices and the bones
 // inside the head (eyes, lids, jaw, ponytail) scale about the head joint.
@@ -390,6 +401,7 @@ export function createBody() {
     geo.computeBoundingSphere();
   }
   const mat = new THREE.ShaderMaterial({ uniforms: { ...U, uWet: { value: 0 } }, vertexShader: VS, fragmentShader: FS, vertexColors: true });
+  mat.userData.depth = new THREE.ShaderMaterial({ vertexShader: DEPTH_VS, fragmentShader: DEPTH_FS });
   const mesh = new THREE.SkinnedMesh(geo, mat);
   mesh.add(rig.root);
   mesh.bind(new THREE.Skeleton(rig.list));

@@ -220,7 +220,9 @@ vec3 barkPaint(vec3 albedo, vec4 b, vec3 n, float near, out float occl) {
 void main() {
   // What stands between the camera and the explorer dissolves in a fine dither, so they are never
   // lost in the jungle; so does a leaf brushing the lens.
+  // (Not in the sun's shadow pass: hidden leaves still cast their shadow.)
   vec3 rel = vWorld - cameraPosition;
+#ifndef DEPTH
   vec3 toP = uPlayer + vec3(0.0, 0.9, 0.0) - cameraPosition;
   float L = max(length(toP), 1e-3);
   float along = dot(rel, toP) / L;
@@ -228,6 +230,7 @@ void main() {
   float hide = step(0.3, along) * (1.0 - smoothstep(L - 1.3, L - 0.5, along)) * (1.0 - smoothstep(0.6, 1.5, perp)) * step(L, 30.0);
   hide = max(hide, 1.0 - smoothstep(0.6, 1.5, length(rel)));
   if (hide * 0.88 > bayer4(gl_FragCoord.xy) + 0.001) discard;
+#endif
   vec3 n = normalize(vN);
   float kindU = vUV.x;
   float dist = length(rel);
@@ -242,7 +245,11 @@ void main() {
   vec4 tc = texture2D(uCards, cuv);
   vec2 tp = cuv * 512.0;
   float mip = max(0.0, 0.5 * log2(max(dot(dFdx(tp), dFdx(tp)), dot(dFdy(tp), dFdy(tp)))));
+#ifdef DEPTH
+  float cut = 0.5;  // seen from the sun, far away: no thinning with distance
+#else
   float cut = mix(0.5, 1.02, smoothstep(uCardFade.x, uCardFade.y, dist));
+#endif
   // A card seen edge-on would show as a stray line: let it fade out as it turns away.
   vec3 faceN = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
   cut += (1.0 - smoothstep(0.1, 0.35, abs(dot(faceN, normalize(cameraPosition - vWorld))))) * 0.55;
@@ -320,6 +327,10 @@ void main() {
     albedo = barkPaint(albedo, b, n, 1.0 - smoothstep(30.0, 130.0, dist), occl);
   }
 #endif
+#ifdef DEPTH
+  gl_FragColor = vec4(1.0);
+  return;
+#endif
   vec3 V = normalize(cameraPosition - vWorld);
   // Under the canopy the light is dim and flecked; the crowns up in the sun are not.
   float cover = canopyAt(vOrigin.xz) * (1.0 - smoothstep(7.0, 17.0, vWorld.y - vOrigin.y));
@@ -353,12 +364,13 @@ function vegTextures() {
 }
 
 /** mode: 'plain', 'blades' (cut-out leaf blades) or 'cards' (leaf sprays); hinged: leaves that move (SNAP). */
-function vegMaterial(swayAmp, mode, tex, hinged = false) {
+function vegMaterial(swayAmp, mode, tex, hinged = false, opts = {}) {
   const uniforms = { ...U, uSwayAmp: { value: swayAmp }, uCarpet: { value: tex.carpet }, uBark: { value: tex.bark } };
   if (mode === 'cards') Object.assign(uniforms, { uCards: { value: tex.cards }, uCardFade: { value: new THREE.Vector2(60, 100) } });
   const defines = mode === 'blades' ? { BLADES: '' } : mode === 'cards' ? { CARDS: '' } : {};
   if (hinged) defines.SNAP = '';
-  return new THREE.ShaderMaterial({
+  if (opts.depth) defines.DEPTH = '';
+  const mat = new THREE.ShaderMaterial({
     uniforms,
     defines,
     vertexShader: VEG_VS,
@@ -366,6 +378,9 @@ function vegMaterial(swayAmp, mode, tex, hinged = false) {
     vertexColors: true,
     side: THREE.DoubleSide,
   });
+  // The same plant seen from the sun, for its shadow (its leaves still cut out and sway).
+  if (!opts.depth) mat.userData.depth = vegMaterial(swayAmp, mode, tex, hinged, { depth: true });
+  return mat;
 }
 
 // The island is cut into 48 m chunks; each refresh keeps the chunks in front of the camera (with a
@@ -477,6 +492,8 @@ export function createVegetation(items, hf, quality) {
   for (const type of typeNames) maxCull = Math.max(maxCull, FLORA[type].cull);
 
   let lodMul = quality.lodMul || 1, timer = 0;
+  // Near plants out of view are kept while the sun casts shadows: theirs fall into the view.
+  let keep2 = 0;
   const crowns = {};
   const last = { x: 1e9, y: 0, z: 1e9, dir: new THREE.Vector3() };
   const frustum = new THREE.Frustum(), pm = new THREE.Matrix4(), dir = new THREE.Vector3();
@@ -529,7 +546,7 @@ export function createVegetation(items, hf, quality) {
           if (T.hidden[i]) continue;
           const dx = T.xz[i * 2] - cx, dz = T.xz[i * 2 + 1] - cz, d2 = dx * dx + dz * dz;
           if (d2 > cull2) continue;
-          if (W && (dx * wedge.nLx + dz * wedge.nLz < -R || dx * wedge.nRx + dz * wedge.nRz < -R)) continue;
+          if (W && d2 > keep2 && (dx * wedge.nLx + dz * wedge.nLz < -R || dx * wedge.nRx + dz * wedge.nRz < -R)) continue;
           if (d2 < hi2) {
             hm.set(T.mat.subarray(i * 16, i * 16 + 16), nh * 16);
             hc.set(T.col.subarray(i * 3, i * 3 + 3), nh * 3);
@@ -562,6 +579,10 @@ export function createVegetation(items, hf, quality) {
     group,
     stats,
     setQuality(qq) { lodMul = qq.lodMul || 1; last.x = 1e9; setCardFade(); },
+    /** Near models and leaf cards: what casts the sun's shadows (their materials carry a depth variant). */
+    casters() { return Object.values(types).flatMap((T) => [T.hi, T.cards]).filter(Boolean); },
+    /** Keep the plants within r metres of the camera even out of view (0: only what is in view). */
+    setShadowKeep(r) { if (r * r !== keep2) { keep2 = r * r; last.x = 1e9; } },
     /** Hide a plant (a tree that was cut down) or show it again. */
     setHidden(it, on) {
       const w = where.get(it);

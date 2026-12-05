@@ -17,4 +17,8 @@ describe('natural light', () => {
       expect(s, f).not.toMatch(/toonLightK|toonLight\(|vegLight\(/);
     }
   });
+  it('skips the camera dither in the shadow pass', async () => {
+    const s = readFileSync('src/world/vegetation.js', 'utf8');
+    expect(s).toMatch(/#ifndef DEPTH[\s\S]*bayer4\(gl_FragCoord\.xy\)[\s\S]*#endif/);
+  });
 });

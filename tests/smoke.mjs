@@ -143,6 +143,24 @@ try {
     console.log('offline: service', sw, '→ restarted offline', JSON.stringify(st));
     if (!st.controlled || !st.ready) { ok = false; console.log('OFFLINE CHECK FAILED'); }
   }
+  // LEVELS=1: the quality steps up to haut then down to bas while playing (shadows and finish switch
+  // on and off): the picture must not go black and nothing may fail.
+  if (process.env.LEVELS) {
+    const centre = () => page.evaluate(() => {
+      const c = document.getElementById('c');
+      const g = c.getContext('webgl2', { preserveDrawingBuffer: true }) || c.getContext('webgl2');
+      const p = new Uint8Array(4);
+      g.readPixels(Math.floor(c.width / 2), Math.floor(c.height / 2), 1, 1, g.RGBA, g.UNSIGNED_BYTE, p);
+      return Array.from(p);
+    });
+    for (const level of ['haut', 'bas']) {
+      await page.evaluate((l) => window.__ile.applyQuality(l), level);
+      await page.waitForTimeout(1000);
+      const p = await centre();
+      console.log('level', level, 'centre pixel', p.join(','));
+      if (p[0] + p[1] + p[2] < 6) { ok = false; console.log('LEVELS CHECK FAILED (black frame)'); }
+    }
+  }
   if (errors.length) { ok = false; console.log('ERRORS:\n' + errors.join('\n') + (failed.length ? '\nFAILED REQUESTS:\n' + failed.join('\n') : '')); }
 } catch (e) {
   ok = false;
