@@ -13,6 +13,7 @@ export const U = {
   uFogDensity: { value: 1 / 1150 },
   uNight: { value: 0 },
   uWind: { value: new THREE.Vector2(0.8, 0.3) },
+  uWindK: { value: 0.8 },                       // the wind's strength, slowly changing (wind.js)
   uPlayer: { value: new THREE.Vector3(0, 0, 0) },
   uCove: { value: new THREE.Vector4(0, 0, 1, 0) },  // x, z, radius, strength of the night glow
   uLava: { value: new THREE.Vector4(0, 0, 0, 0) },  // x, y, z, radius of the lava lake (0 = none)
@@ -45,6 +46,7 @@ uniform vec3 uFogColor;
 uniform float uFogDensity;
 uniform float uNight;
 uniform vec2 uWind;
+uniform float uWindK;
 uniform vec3 uPlayer;
 uniform vec4 uCove;
 uniform vec4 uLava;
@@ -139,6 +141,14 @@ vec3 fireGlow(vec3 p, vec3 n) {
   if (uFire.w > 0.0) g += fireOne(uFire, p, n);
   if (uTorch.w > 0.0) g += fireOne(uTorch, p, n);
   return vec3(1.0, 0.58, 0.26) * g * (0.12 + 0.88 * uNight);
+}
+// Gusts: bands of stronger wind, about 140 m apart, rolling across the island along the wind at
+// 20 m/s with a slow sideways wobble, times the wind's overall strength (0 still … ~1 strong).
+float windGust(vec2 xz) {
+  vec2 wd = normalize(uWind), pd = vec2(-wd.y, wd.x);
+  float a = dot(xz, wd) * 0.045 - uTime * 0.9 + sin(dot(xz, pd) * 0.021 + uTime * 0.07) * 1.8;
+  float g = 0.5 + 0.5 * sin(a);
+  return uWindK * (0.35 + 0.65 * g * g);
 }
 // Shade where a trunk or a rock meets the ground (0 none … 1 full), near the explorer only.
 float footShade(vec2 xz) {

@@ -6,7 +6,7 @@ const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t
 
 /**
  * env: {shoreDist (m to the nearest sea), altitude (m), biome, night 0..1, tod 0..1, volcanoDist,
- *       craterDist, cascadeDist, springsDist, swimming, wading}
+ *       craterDist, cascadeDist, springsDist, swimming, wading, gust (the wind where they stand, 0…~1)}
  * Returns levels 0..1 for each layer and event rates per second for the creatures.
  */
 export function ambienceLevels(env) {
@@ -16,11 +16,13 @@ export function ambienceLevels(env) {
   const open = b === 'savane' || b === 'falaises' || b === 'volcan' || b === 'plage' ? 1 : 0.4;
   // Dawn chorus around 0.25 of the day, a second peak at dusk.
   const chorus = 1 + 1.2 * Math.exp(-(((env.tod - 0.26) / 0.04) ** 2)) + 0.5 * Math.exp(-(((env.tod - 0.74) / 0.04) ** 2));
+  // Gusts make the wind and the leaves swell (no gust given: an average breeze).
+  const gust = env.gust == null ? 0.6 : env.gust;
   const surf = env.swimming ? 0.55 : smooth(110, 6, env.shoreDist) * (b === 'falaises' ? 1.15 : 1);
   return {
     surf: clamp01(surf),
-    wind: clamp01(0.18 + 0.5 * open * smooth(5, 120, env.altitude) + 0.35 * smooth(100, 180, env.altitude)),
-    leaves: clamp01(forest * (1 - smooth(110, 150, env.altitude)) * (env.swimming ? 0 : 1)),
+    wind: clamp01((0.18 + 0.5 * open * smooth(5, 120, env.altitude) + 0.35 * smooth(100, 180, env.altitude)) * (0.7 + 0.5 * gust)),
+    leaves: clamp01(forest * (1 - smooth(110, 150, env.altitude)) * (env.swimming ? 0 : 1) * (0.4 + gust)),
     volcano: clamp01(smooth(520, 90, env.volcanoDist)),
     lava: clamp01(smooth(130, 40, env.craterDist)),
     waterfall: clamp01(smooth(160, 12, env.cascadeDist)),

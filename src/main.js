@@ -8,6 +8,7 @@ import { U } from './world/shading.js';
 import { createSunShadow } from './world/sunShadow.js';
 import { createPost } from './world/post.js';
 import { createFootMap } from './world/feet.js';
+import { windStrength, windGust } from './world/wind.js';
 import { createOcean, makeHeightTexture, waveHeightAt } from './world/ocean.js';
 import { createPlayerState, stepPlayer } from './player/movement.js';
 import { createPlayerModel } from './player/model.js';
@@ -171,6 +172,7 @@ async function init() {
       springsDist: Math.hypot(px - SOURCES.x, pz - SOURCES.z),
       swimming: player.mode === 'swim', wading: player.wading || 0, speed: player.speed,
       fatigue: model.anim.fatigue, breath: model.anim.breath, camYaw: follow.yaw,
+      gust: windGust(px, pz, U.uTime.value, [U.uWind.value.x, U.uWind.value.y], U.uWindK.value),
     };
   }
   const animCtx = { ground: env.height, water: (x, z) => env.wave(x, z, env.t), t: 0, look: null };
@@ -442,6 +444,7 @@ async function init() {
     const s = skyState(day.tod);
     applySkyToUniforms(s);
     U.uTime.value = t;
+    U.uWindK.value = windStrength(t);
 
     const live = state === 'play' && !mapOpen && !journal.isOpen && !bag.isOpen && !play.locked;
     let mv = live ? input.move : { x: 0, y: 0 };

@@ -154,13 +154,16 @@ void main() {
 #endif
   vec4 wp = m * vec4(pos, 1.0);
   float ph = origin.x * 0.13 + origin.z * 0.17;
-  float gust = 0.65 + 0.35 * sin(uTime * 0.45 + origin.x * 0.012 + origin.z * 0.008);
-  float sw = aSway * uSwayAmp * gust;
+  // Three motions on top of each other, all stronger in a gust: the tree leans and sways at its own
+  // pace (more at the top), each branch rocks to its own rhythm, the leaves flutter fast.
+  float g = windGust(origin.xz);
+  float sw = aSway * uSwayAmp * g * 0.85;
   vec2 wd = normalize(uWind);
-  float main = sin(uTime * 1.5 + ph) * 0.7 + 0.3;
-  float flutter = sin(uTime * 4.3 + ph * 3.0 + pos.x * 2.0) * aLeaf * 0.25;
-  wp.xz += wd * sw * (main + flutter);
-  wp.y += sw * flutter * 0.3;
+  float main = sin(uTime * 1.5 + ph);
+  float branch = sin(uTime * 2.6 + ph * 1.7 + dot(pos, vec3(0.8, 0.5, 0.6))) * aLeaf;
+  float flutter = sin(uTime * 7.0 + ph * 3.0 + pos.x * 2.3 + pos.z * 1.9) * aLeaf;
+  wp.xz += wd * sw * (1.0 + 0.5 * main + 0.3 * branch + 0.12 * flutter) + vec2(-wd.y, wd.x) * sw * 0.25 * branch;
+  wp.y += sw * flutter * 0.08;
   vN = normalize(mat3(m) * nrm);
   vColor = color;
   #ifdef USE_INSTANCING_COLOR
@@ -704,8 +707,9 @@ void main() {
   lp.y *= s * tall;
   vec2 wd = normalize(uWind);
   float wave = sin(dot(wpos, wd) * 0.16 - uTime * 2.1) * 0.5 + 0.5;
-  float gust = sin(dot(wpos, vec2(0.031, 0.027)) - uTime * 0.7) * 0.5 + 0.5;
-  vec2 bend = wd * (0.08 + 0.34 * wave * (0.5 + gust)) * aTip * aTip * tall * s;
+  // The same gusts as the trees: a wave of bending runs through the grass.
+  float gust = windGust(wpos) * 1.3;
+  vec2 bend = wd * (0.06 + 0.36 * wave * (0.3 + gust)) * aTip * aTip * tall * s;
   vec3 wp = vec3(wpos.x + lp.x + bend.x, h + lp.y - 0.05 - (1.0 - s) * 0.1, wpos.y + lp.z + bend.y);
   vec3 green = vec3(0.26, 0.52, 0.18), gold = vec3(0.90, 0.75, 0.38);
   vec3 base = mix(green, gold, mk.g) * (0.82 + 0.32 * fract(hv * 7.31));
