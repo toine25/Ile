@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { skyState } from '../src/world/sky.js';
+import { skyState, createSky } from '../src/world/sky.js';
 import { createDayCycle } from '../src/game/daycycle.js';
 import { DAY_LENGTH } from '../src/config.js';
 
@@ -32,6 +32,15 @@ describe('skyState', () => {
 
   it('main light always comes from above the horizon', () => {
     for (let t = 0; t < 1; t += 0.005) expect(skyState(t).lightDir[1]).toBeGreaterThan(0.05);
+  });
+});
+
+describe('sky dome', () => {
+  it('draws its clouds in the dome, with no cloud meshes', () => {
+    const sky = createSky();
+    const meshes = []; sky.group.traverse((o) => { if (o.isMesh) meshes.push(o); });
+    expect(meshes).toHaveLength(1);
+    expect(meshes[0].material.fragmentShader).toContain('float cloudLayer(');
   });
 });
 

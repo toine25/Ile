@@ -1,7 +1,6 @@
-// Sky: pure time-of-day palette + dome with sun, moon, stars and drifting toon clouds.
+// Sky: pure time-of-day palette + dome with sun, moon, stars and soft clouds painted in it.
 import * as THREE from 'three';
 import { U, COMMON_GLSL } from './shading.js';
-import { mulberry32 } from './noise.js';
 
 // Keyframes over the day. Colours are display (sRGB) values 0–1.
 const KEYS = [
@@ -67,6 +66,28 @@ float hash13(vec3 p3) {
   p3 += dot(p3, p3.zyx + 31.32);
   return fract((p3.x + p3.y) * p3.z);
 }
+float fbm6(vec2 p) {
+  float s = 0.0, a = 0.5;
+  for (int i = 0; i < 6; i++) { s += a * vnoise(p); p = p * 2.03 + 7.1; a *= 0.5; }
+  return s;
+}
+// Fair-weather clouds: a layer seen in perspective, drifting with the wind, lit on the sun side and
+// thinning toward the horizon. Returns the cover (0 clear … 1 cloud); col gets the cloud colour.
+float cloudLayer(vec3 d, out vec3 col) {
+  col = vec3(0.0);
+  if (d.y <= 0.0) return 0.0;
+  vec2 q = d.xz / (d.y + 0.08) * 0.9 + uWind * uTime * 0.004;
+  float cov = fbm6(q);
+  float cl = smoothstep(0.54, 0.8, cov) * smoothstep(0.0, 0.18, d.y);
+  if (cl <= 0.0) return 0.0;
+  float lit = cov - fbm6(q + uSunDir.xz * 0.12);
+  // Both capped below the halo threshold, so a cloud never blooms into a white blob.
+  vec3 light = min(mix(vec3(1.0), uSunColor, 0.45), vec3(0.97));
+  vec3 shade = min(mix(uSkyTop, uHorizon, 0.5) * 0.8, vec3(0.97));
+  col = mix(shade, light, clamp(0.55 + lit * 6.0, 0.0, 1.0));
+  col = mix(col, uSkyTop * 0.5, uNight);
+  return cl * 0.85;
+}
 void main() {
   vec3 d = normalize(vDir);
   float y = d.y;
@@ -74,98 +95,25 @@ void main() {
   col = mix(col, uFogColor, smoothstep(0.02, -0.12, y));
   float sunVis = smoothstep(-0.12, 0.02, uSunDir.y);
   float sd = max(dot(d, uSunDir), 0.0);
-  col += uSunColor * (pow(sd, 90.0) * 0.55 + pow(sd, 7.0) * 0.22) * sunVis;
+  col += uSunColor * (pow(sd, 10.0) * 0.22 + pow(sd, 90.0) * 0.4) * sunVis;
   col = mix(col, vec3(1.0, 0.97, 0.86), smoothstep(0.99925, 0.9996, sd) * sunVis);
   float moonVis = smoothstep(0.0, -0.08, uSunDir.y);
   float md = max(dot(d, uMoonDir), 0.0);
   col += vec3(0.5, 0.6, 0.9) * pow(md, 40.0) * 0.18 * moonVis;
   col = mix(col, vec3(0.92, 0.94, 1.0), smoothstep(0.99955, 0.99975, md) * moonVis);
+  vec3 cc;
+  float cl = cloudLayer(d, cc);
+  col = mix(col, cc, cl);
   if (uStars > 0.01) {
     vec3 p = d * 260.0;
     vec3 c = floor(p);
     float h = hash13(c);
     float s = step(0.988, h) * smoothstep(0.32, 0.0, length(fract(p) - 0.5));
     float tw = 0.6 + 0.4 * sin(uTime * (1.5 + h * 3.0) + h * 40.0);
-    col += vec3(1.0, 0.97, 0.9) * s * tw * uStars * smoothstep(0.02, 0.25, y);
+    col += vec3(1.0, 0.97, 0.9) * s * tw * uStars * smoothstep(0.02, 0.25, y) * (1.0 - cl);
   }
   gl_FragColor = vec4(col, 1.0);
 }`;
-
-const CLOUD_VS = /* glsl */ `
-${COMMON_GLSL}
-attribute float aShade;
-varying vec3 vN;
-varying float vShade;
-varying float vDist;
-void main() {
-  vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
-  vN = normalize(mat3(modelMatrix * instanceMatrix) * normal);
-  vShade = aShade;
-  vDist = length(wp.xz - cameraPosition.xz);
-  gl_Position = projectionMatrix * viewMatrix * wp;
-}`;
-
-const CLOUD_FS = /* glsl */ `
-${COMMON_GLSL}
-varying vec3 vN;
-varying float vShade;
-varying float vDist;
-void main() {
-  vec3 n = normalize(vN);
-  float ndl = dot(n, uLightDir);
-  float lit = smoothstep(-0.1, 0.35, ndl);
-  vec3 shadow = mix(uSkyTop, uHorizon, 0.55) * 0.82 + uAmbient * 0.2;
-  vec3 light = mix(vec3(1.0), uSunColor, 0.55) * (0.75 + 0.35 * min(uSunColor.r, 1.0));
-  vec3 col = mix(shadow, light, lit) * (0.9 + 0.1 * vShade);
-  col = mix(col, uSkyTop * 0.6 + vec3(0.02, 0.03, 0.06), uNight * 0.75);
-  float rim = pow(1.0 - abs(dot(n, normalize(cameraPosition))), 3.0);
-  col += uSunColor * rim * 0.08;
-  col = mix(col, uHorizon, smoothstep(1200.0, 2600.0, vDist));
-  gl_FragColor = vec4(col, 1.0);
-}`;
-
-function cloudGeometry(rand) {
-  const parts = [];
-  const n = 5 + Math.floor(rand() * 4);
-  for (let i = 0; i < n; i++) {
-    const g = new THREE.IcosahedronGeometry(1, 2);
-    const r = 18 + rand() * 22;
-    const x = (i - n / 2) * 22 + rand() * 12;
-    const y = Math.max(0, 10 - Math.abs(i - n / 2) * 3) + rand() * 8;
-    const z = (rand() - 0.5) * 25;
-    g.scale(r * 1.25, r * 0.85, r);
-    g.translate(x, y, z);
-    parts.push(g);
-  }
-  const merged = mergeSimple(parts);
-  const shade = new Float32Array(merged.attributes.position.count);
-  for (let i = 0; i < shade.length; i++) shade[i] = rand();
-  merged.setAttribute('aShade', new THREE.BufferAttribute(shade, 1));
-  return merged;
-}
-
-/** Merge non-indexed-compatible geometries (position + normal only). */
-export function mergeSimple(geos) {
-  let vCount = 0, iCount = 0;
-  const parts = geos; // indexed and non-indexed pieces are both handled below
-  for (const g of parts) { vCount += g.attributes.position.count; iCount += g.index ? g.index.count : g.attributes.position.count; }
-  const pos = new Float32Array(vCount * 3), nor = new Float32Array(vCount * 3);
-  const idx = new Uint32Array(iCount);
-  let vo = 0, io = 0;
-  for (const g of parts) {
-    if (!g.attributes.normal) g.computeVertexNormals();
-    pos.set(g.attributes.position.array, vo * 3);
-    nor.set(g.attributes.normal.array, vo * 3);
-    if (g.index) { for (let i = 0; i < g.index.count; i++) idx[io + i] = g.index.array[i] + vo; io += g.index.count; }
-    else { for (let i = 0; i < g.attributes.position.count; i++) idx[io + i] = vo + i; io += g.attributes.position.count; }
-    vo += g.attributes.position.count;
-  }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  out.setIndex(new THREE.BufferAttribute(idx, 1));
-  return out;
-}
 
 export function createSky() {
   const group = new THREE.Group();
@@ -178,46 +126,12 @@ export function createSky() {
   dome.renderOrder = -10;
   group.add(dome);
 
-  const rand = mulberry32(99);
-  const cloudMat = new THREE.ShaderMaterial({ uniforms: U, vertexShader: CLOUD_VS, fragmentShader: CLOUD_FS });
-  const geos = [cloudGeometry(rand), cloudGeometry(rand), cloudGeometry(rand)];
-  const clouds = [];
-  const dummy = new THREE.Object3D();
-  for (let k = 0; k < geos.length; k++) {
-    const count = 9;
-    const mesh = new THREE.InstancedMesh(geos[k], cloudMat, count);
-    mesh.frustumCulled = false;
-    const items = [];
-    for (let i = 0; i < count; i++) {
-      const a = rand() * Math.PI * 2, r = 500 + rand() * 1900;
-      items.push({ x: Math.cos(a) * r, z: Math.sin(a) * r, y: 260 + rand() * 180, s: 0.8 + rand() * 1.3, rot: rand() * Math.PI });
-    }
-    clouds.push({ mesh, items });
-    group.add(mesh);
-  }
-
-  function placeClouds(t) {
-    for (const c of clouds) {
-      c.items.forEach((it, i) => {
-        let x = it.x + t * 3.0;
-        x = ((x + 2600) % 5200 + 5200) % 5200 - 2600;
-        dummy.position.set(x, it.y, it.z);
-        dummy.rotation.set(0, it.rot, 0);
-        dummy.scale.setScalar(it.s);
-        dummy.updateMatrix();
-        c.mesh.setMatrixAt(i, dummy.matrix);
-      });
-      c.mesh.instanceMatrix.needsUpdate = true;
-    }
-  }
-
   return {
     group,
-    update(state, camPos, t) {
+    update(state, camPos) {
       dome.position.copy(camPos);
       skyU.uMoonDir.value.set(...state.moonDir);
       skyU.uStars.value = state.starAlpha;
-      placeClouds(t);
     },
   };
 }
