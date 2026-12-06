@@ -34,6 +34,32 @@ export const U = {
   uFootFocus: { value: new THREE.Vector4(0, 0, 0, 0) }, // explorer x, z; the shade fades out between z and w metres
 };
 
+/**
+ * Safe mode for a device that cannot draw the sun shadows (see app/gpucheck.js): every shader that
+ * looks them up is built again with NO_SUN_SHADOW, lit as on « bas ». Set it with setSafeShadows,
+ * then flag the materials already built (needsUpdate) so they rebuild.
+ */
+export const SAFE = { noSunShadow: false };
+const lookups = (m) => typeof m.fragmentShader === 'string' && m.fragmentShader.includes('sunShadowAt(');
+const usesSunShadow = (m) => SAFE.noSunShadow && lookups(m);
+// The materials built so far that look the sun shadow up: the ones to rebuild when the mode changes.
+const built = new Set();
+const forget = (e) => built.delete(e.target);
+export function setSafeShadows(on) {
+  if (SAFE.noSunShadow === !!on) return;
+  SAFE.noSunShadow = !!on;
+  for (const m of built) m.needsUpdate = true;
+}
+THREE.ShaderMaterial.prototype.onBeforeCompile = function (shader) {
+  if (lookups(this) && !built.has(this)) { built.add(this); this.addEventListener('dispose', forget); }
+  if (!usesSunShadow(this)) return;
+  shader.vertexShader = '#define NO_SUN_SHADOW\n' + shader.vertexShader;
+  shader.fragmentShader = '#define NO_SUN_SHADOW\n' + shader.fragmentShader;
+};
+THREE.ShaderMaterial.prototype.customProgramCacheKey = function () {
+  return usesSunShadow(this) ? 'no-sun-shadow' : THREE.Material.prototype.customProgramCacheKey.call(this);
+};
+
 export const COMMON_GLSL = /* glsl */ `
 uniform float uTime;
 uniform vec3 uLightDir;
@@ -55,7 +81,9 @@ uniform float uErupt;
 uniform vec4 uFire;
 uniform vec4 uTorch;
 uniform sampler2D uCanopy;
+#ifndef NO_SUN_SHADOW
 uniform sampler2DShadow uShadowMap;
+#endif
 uniform mat4 uShadowMat;
 uniform float uShadowOn;
 uniform vec4 uShadowFocus;
@@ -79,13 +107,20 @@ float vnoise(vec2 p) {
 // How much the real sun shadows count at a point: full near the explorer, fading out toward the
 // edge of the shadow box, and with the sun's strength (none at night).
 float shadowNear(vec3 p) {
+#ifdef NO_SUN_SHADOW
+  return 0.0;
+#else
   if (uShadowOn < 0.5) return 0.0;
   float d = distance(p.xz, uShadowFocus.xy);
   return (1.0 - smoothstep(0.8 * uShadowFocus.z, uShadowFocus.z, d)) * uShadowFocus.w;
+#endif
 }
 // How much sun reaches a point (1 = full sun, 0 = in a shadow): 2×2 filtered depth comparisons
 // (each one bilinear, so the shadow edges are soft with no stair steps).
 float sunShadowAt(vec3 p, vec3 n) {
+#ifdef NO_SUN_SHADOW
+  return 1.0;
+#else
   float k = shadowNear(p);
   if (k <= 0.0) return 1.0;
   vec4 sc = uShadowMat * vec4(p + n * 0.08, 1.0);
@@ -95,6 +130,7 @@ float sunShadowAt(vec3 p, vec3 n) {
   float lit = texture(uShadowMap, vec3(q.xy + vec2(-st, -st), z)) + texture(uShadowMap, vec3(q.xy + vec2(st, -st), z))
             + texture(uShadowMap, vec3(q.xy + vec2(-st, st), z)) + texture(uShadowMap, vec3(q.xy + vec2(st, st), z));
   return mix(1.0, lit * 0.25, k);
+#endif
 }
 // Natural light: a soft wrapped sun with no band edge, a cool sky from above and a warm bounce
 // from the ground. sunK and ambK dim the sun and the sky light (shade under the leaves); shift

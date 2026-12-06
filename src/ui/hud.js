@@ -68,3 +68,30 @@ export function createSoundButton(root, on, onToggle) {
   root.appendChild(b);
   return { set(v) { on = v; draw(); } };
 }
+
+/**
+ * A note about a graphics problem on this device, with its technical detail in small print, so a
+ * screenshot tells what went wrong. Touch it to close; it goes by itself after 40 s.
+ */
+export function createGpuNote(root) {
+  const el = document.createElement('div');
+  el.id = 'gpuNote';
+  el.innerHTML = '<span class="gm"></span><span class="gd"></span>';
+  root.appendChild(el);
+  let timer = 0;
+  const hide = () => el.classList.remove('on');
+  el.addEventListener('pointerdown', (e) => { e.stopPropagation(); hide(); });
+  return {
+    /** again: the simpler look was already on and the problem goes on. */
+    show(problem, again) {
+      el.querySelector('.gm').textContent = again
+        ? 'Le souci d’affichage continue sur cet appareil :'
+        : 'Souci d’affichage sur cet appareil : ombres du soleil coupées pour que l’île s’affiche.';
+      el.querySelector('.gd').textContent = problem.detail || problem.kind;
+      el.classList.add('on');
+      clearTimeout(timer);
+      timer = setTimeout(hide, 40000);
+    },
+    get text() { return el.textContent; },
+  };
+}

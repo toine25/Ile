@@ -4,7 +4,7 @@ import { buildHeightfield, sampleHeight, findSpawn, biomeAt } from './world/terr
 import { createTerrainMesh } from './world/terrainMesh.js';
 import { createSky, skyState, applySkyToUniforms } from './world/sky.js';
 import { createDayCycle } from './game/daycycle.js';
-import { U } from './world/shading.js';
+import { U, SAFE, setSafeShadows } from './world/shading.js';
 import { createSunShadow } from './world/sunShadow.js';
 import { createPost } from './world/post.js';
 import { createFootMap } from './world/feet.js';
@@ -25,7 +25,7 @@ import { createLandmarks, LANDMARKS, lavaRadius } from './world/landmarks.js';
 import { createVolcanoFx } from './world/volcano.js';
 import { createDiscoveries, nearby, createPlantIndex, wondersAt, entry } from './game/discoveries.js';
 import { loadSave, writeSave, packGrid, unpackGrid } from './game/save.js';
-import { createToasts, createBookButton, createSoundButton } from './ui/hud.js';
+import { createToasts, createBookButton, createSoundButton, createGpuNote } from './ui/hud.js';
 import { createAudio, shoreAround } from './audio/audio.js';
 import { createJournal } from './ui/journal.js';
 import { createInventory } from './game/inventory.js';
@@ -38,6 +38,7 @@ import { createResources, CHOP } from './world/resources.js';
 import { createStructures, createGhost } from './world/structures.js';
 import { createFire } from './world/fire.js';
 import { startApp } from './app/pwa.js';
+import { createGpuCheck } from './app/gpucheck.js';
 import { createNeeds, createActionButton, createBagButton, createGains, createVeil, createBuildBar, createBag, createAim, createHotbar } from './ui/camp.js';
 
 THREE.ColorManagement.enabled = false;
@@ -140,6 +141,18 @@ async function init() {
   // The cinema finish: halo on moyen and haut, grade everywhere (drawn directly without float targets).
   let level = 'moyen';
   const post = createPost(renderer, scene, camera, level);
+  // A device that cannot draw part of the look (an iPhone showed only the sky and the sea: no ground,
+  // explorer or plants) gets its shaders rebuilt without the sun shadows, and a note saying why.
+  const gpuNote = createGpuNote($('app'));
+  function gpuProblem(p) {
+    gpuNote.show(p, SAFE.noSunShadow);
+    if (SAFE.noSunShadow) return;
+    setSafeShadows(true);
+    sunShadow.setLevel(null);
+  }
+  const gpu = createGpuCheck(renderer, gpuProblem);
+  // ?sansombres: the same simpler look from the start, to compare on a device by hand.
+  if (params.has('sansombres')) { setSafeShadows(true); sunShadow.setLevel(null); }
   const traces = createTraces(scene, env, (x, z) => { const g = env.height(x, z); return g > 0.05 && biomeAt(x, z, g) === 'plage'; });
   // Sound: starts with the first touch (iOS rule), follows the explorer, can be switched off.
   const audio = createAudio({ on: !(saved && saved.settings && saved.settings.sound === false) });
@@ -389,7 +402,7 @@ async function init() {
     ocean.setResolution(quality.oceanRes);
     grass.setQuality(quality);
     vegetation.setQuality(quality);
-    sunShadow.setLevel(quality.shadow);
+    sunShadow.setLevel(SAFE.noSunShadow ? null : quality.shadow);
     U.uLeafFx.value = quality.leafFx;
     shadowKeep();
   }
@@ -591,6 +604,7 @@ async function init() {
     sunShadow.update(player.pos, U.uLightDir.value.toArray(), U.uSunColor.value.toArray(), U.uNight.value);
     sunShadow.render(scene);
     post.render();
+    gpu.poll();
     requestAnimationFrame(frame);
   }
 
@@ -603,7 +617,7 @@ async function init() {
     ready: true,
     hf, day, player, follow, monitor, minimap, colliders, view, setMap, fauna, landmarks, disc, journal, toasts, save, model, traces, input, audio, vegetation, items, renderer, canopy, volcanoFx,
     inv, surv, play, structs, res, bag, fire, openBag, hunt, groundAt: ground, sunShadow, post,
-    applyQuality,
+    applyQuality, gpuProblem, gpuNote,
     setView(v) {
       free.track = v.track ? { id: v.track, off: v.off || [6, 2.5, 6] } : null;
       if (v.track) free.on = true;
