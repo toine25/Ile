@@ -1,11 +1,36 @@
 // Player physics: walking, running, wading, swimming, jumping. Deterministic for tests.
 import { VOLCANO, WORLD_LIMIT } from '../config.js';
 
-export const MOVE = { walk: 4.5, run: 9, swim: 3, swimFast: 4.5, gravity: 25, jump: 8, accel: 14 };
+// A jump rises 1.67 m (jump² / 2·gravity) and lasts 0.67 s: enough to clear a fallen trunk or a low wall.
+export const MOVE = { walk: 4.5, run: 9, swim: 3, swimFast: 4.5, gravity: 30, jump: 10, accel: 14 };
 export const SWIM_DEPTH = 1.1;   // ground deeper than this → swimming
 export const SWIM_OFFSET = 1.2;  // feet below the water surface while swimming
 export const LAVA_RADIUS = VOLCANO.craterRadius * 0.6;
 export const PLAYER_RADIUS = 0.35;
+export const STEP_UP = 0.3;      // what the feet step onto without a jump (m)
+
+// The top of a solid circle that has one (rocks, trunks, low walls): h above its base, which is where
+// the model sits (a rock sunk into a slope), or else the ground under the circle.
+const topOf = (c, env) => (c.base ?? env.height(c.x, c.z)) + c.h;
+
+/** The highest solid top under (x, z) that feet at height y can stand on, or -Infinity. */
+export function obstacleTop(env, x, z, y) {
+  let best = -Infinity;
+  if (!env.colliders) return best;
+  for (const c of env.colliders(x, z)) {
+    if (!(c.h > 0) || c.soft) continue;
+    const dx = x - c.x, dz = z - c.z;
+    if (dx * dx + dz * dz > c.r * c.r) continue;
+    const t = topOf(c, env);
+    if (t <= y + STEP_UP && t > best) best = t;
+  }
+  return best;
+}
+/** Where feet at height y rest at (x, z): the ground, or the top of a rock or trunk they are on. */
+export function surfaceAt(env, x, z, y) {
+  const g = env.height(x, z), t = obstacleTop(env, x, z, y);
+  return t > g ? t : g;
+}
 
 function lerpAngle(a, b, t) {
   let d = b - a;
@@ -76,6 +101,8 @@ export function stepPlayer(s, input, camYaw, dt, env) {
         const ox = nx - c.x, oz = nz - c.z, min = c.r + PLAYER_RADIUS;
         const d2 = ox * ox + oz * oz;
         if (d2 >= min * min) continue;
+        // High enough to pass over it, or to step onto it.
+        if (c.h > 0 && s.pos[1] >= topOf(c, env) - STEP_UP) continue;
         const d = Math.sqrt(d2);
         if (d < 1e-4) { nx = c.x + min; continue; }
         nx = c.x + (ox / d) * min; nz = c.z + (oz / d) * min;
@@ -88,15 +115,21 @@ export function stepPlayer(s, input, camYaw, dt, env) {
   s.speed = Math.hypot(s.vel[0], s.vel[2]);
   if (s.speed > 0.3) s.yaw = lerpAngle(s.yaw, Math.atan2(s.vel[0], s.vel[2]), 1 - Math.exp(-10 * dt));
 
-  const ng = env.height(nx, nz);
+  // Under the feet: the ground, or the top of a rock, a trunk or a low wall they are over.
+  const terrain = env.height(nx, nz);
+  const top = obstacleTop(env, nx, nz, s.pos[1]);
+  const ng = top > terrain ? top : terrain;
   const surface = env.wave(nx, nz, t);
+  const deep = terrain < -SWIM_DEPTH && top === -Infinity;
   if (s.mode === 'air') {
+    const v0 = s.vel[1];
     s.vel[1] -= MOVE.gravity * dt;
-    let ny = s.pos[1] + s.vel[1] * dt;
-    if (ng < -SWIM_DEPTH && ny <= surface - SWIM_OFFSET) { s.mode = 'swim'; ny = surface - SWIM_OFFSET; s.vel[1] = 0; }
-    else if (ny <= ng) { ny = ng; s.mode = 'walk'; s.vel[1] = 0; }
+    let ny = s.pos[1] + (v0 + s.vel[1]) * 0.5 * dt; // exact under constant gravity
+    if (deep && ny <= surface - SWIM_OFFSET) { s.mode = 'swim'; ny = surface - SWIM_OFFSET; s.vel[1] = 0; }
+    else if (ny <= terrain) { ny = terrain; s.mode = 'walk'; s.vel[1] = 0; }
+    else if (s.vel[1] <= 0 && ny <= top) { ny = top; s.mode = 'walk'; s.vel[1] = 0; } // lands on top
     s.pos[1] = ny;
-  } else if (ng < -SWIM_DEPTH) {
+  } else if (deep) {
     s.mode = 'swim';
     s.vel[1] = 0;
     s.pos[1] += (surface - SWIM_OFFSET - s.pos[1]) * (1 - Math.exp(-10 * dt));
@@ -106,13 +139,14 @@ export function stepPlayer(s, input, camYaw, dt, env) {
       s.mode = 'air';
       s.vel[1] = MOVE.jump;
       s.pos[1] = Math.max(s.pos[1], ng);
-    } else if (s.pos[1] - ng > 0.9) {
-      s.mode = 'air'; // walked off a ledge: fall (never hurts)
+    } else if (s.pos[1] - ng > (s.onTop ? 0.25 : 0.9)) {
+      s.mode = 'air'; // walked off a ledge or a rock: fall (never hurts)
       s.vel[1] = 0;
     } else {
       s.pos[1] = ng;
     }
   }
+  s.onTop = s.mode === 'walk' && top > terrain && s.pos[1] === top;
   s.pos[0] = nx;
   s.pos[2] = nz;
   return s;

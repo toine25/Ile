@@ -48,16 +48,22 @@ export function createSunShadow(renderer, level) {
   const swapped = [];
   let target = null, cfg = null, strength = 0;
 
-  function setLevel(lv) {
+  /** lv: {size, radius} or null; manual: raw depths, compared by hand in the shader (SHADOW_MANUAL). */
+  function setLevel(lv, manual = false) {
     if (target) { target.depthTexture.dispose(); target.dispose(); target = null; }
     cfg = lv || null;
     U.uShadowOn.value = 0;
     U.uShadowMap.value = null;
     if (!cfg) return;
     const depthTexture = new THREE.DepthTexture(cfg.size, cfg.size);
-    // Compared in hardware with bilinear filtering: smooth shadow edges.
-    depthTexture.compareFunction = THREE.LessEqualCompare;
-    depthTexture.minFilter = depthTexture.magFilter = THREE.LinearFilter;
+    if (manual) {
+      depthTexture.compareFunction = null;
+      depthTexture.minFilter = depthTexture.magFilter = THREE.NearestFilter;
+    } else {
+      // Compared in hardware with bilinear filtering: smooth shadow edges.
+      depthTexture.compareFunction = THREE.LessEqualCompare;
+      depthTexture.minFilter = depthTexture.magFilter = THREE.LinearFilter;
+    }
     target = new THREE.WebGLRenderTarget(cfg.size, cfg.size, { depthTexture, depthBuffer: true });
     cam.left = cam.bottom = -cfg.radius;
     cam.right = cam.top = cfg.radius;

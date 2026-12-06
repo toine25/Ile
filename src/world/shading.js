@@ -35,29 +35,33 @@ export const U = {
 };
 
 /**
- * Safe mode for a device that cannot draw the sun shadows (see app/gpucheck.js): every shader that
- * looks them up is built again with NO_SUN_SHADOW, lit as on « bas ». Set it with setSafeShadows,
- * then flag the materials already built (needsUpdate) so they rebuild.
+ * How the sun shadows are looked up (see app/gpucheck.js): 'hw' compared in hardware (the default),
+ * 'manual' compared by hand on a plain sampler, for a device that refuses the first, 'off' none at
+ * all, lit as on « bas ». The shadow sampler never goes in a vertex shader (IS_VERTEX), as in three.js.
+ * setShadowMode rebuilds the materials already built.
  */
-export const SAFE = { noSunShadow: false };
+export const SAFE = { shadow: 'hw' };
+const MODE_DEFINE = { hw: '', manual: '#define SHADOW_MANUAL\n', off: '#define NO_SUN_SHADOW\n' };
+export function nextShadowMode(mode) { return { hw: 'manual', manual: 'off' }[mode] || null; }
 const lookups = (m) => typeof m.fragmentShader === 'string' && m.fragmentShader.includes('sunShadowAt(');
-const usesSunShadow = (m) => SAFE.noSunShadow && lookups(m);
 // The materials built so far that look the sun shadow up: the ones to rebuild when the mode changes.
 const built = new Set();
 const forget = (e) => built.delete(e.target);
-export function setSafeShadows(on) {
-  if (SAFE.noSunShadow === !!on) return;
-  SAFE.noSunShadow = !!on;
+export function setShadowMode(mode) {
+  if (!(mode in MODE_DEFINE) || SAFE.shadow === mode) return;
+  SAFE.shadow = mode;
   for (const m of built) m.needsUpdate = true;
 }
 THREE.ShaderMaterial.prototype.onBeforeCompile = function (shader) {
-  if (lookups(this) && !built.has(this)) { built.add(this); this.addEventListener('dispose', forget); }
-  if (!usesSunShadow(this)) return;
-  shader.vertexShader = '#define NO_SUN_SHADOW\n' + shader.vertexShader;
-  shader.fragmentShader = '#define NO_SUN_SHADOW\n' + shader.fragmentShader;
+  if (typeof shader.vertexShader === 'string' && shader.vertexShader.includes('sunShadowAt(')) shader.vertexShader = '#define IS_VERTEX\n' + shader.vertexShader;
+  if (!lookups(this)) return;
+  if (!built.has(this)) { built.add(this); this.addEventListener('dispose', forget); }
+  const d = MODE_DEFINE[SAFE.shadow];
+  shader.vertexShader = d + shader.vertexShader;
+  shader.fragmentShader = d + shader.fragmentShader;
 };
 THREE.ShaderMaterial.prototype.customProgramCacheKey = function () {
-  return usesSunShadow(this) ? 'no-sun-shadow' : THREE.Material.prototype.customProgramCacheKey.call(this);
+  return lookups(this) && SAFE.shadow !== 'hw' ? `sun-shadow-${SAFE.shadow}` : THREE.Material.prototype.customProgramCacheKey.call(this);
 };
 
 export const COMMON_GLSL = /* glsl */ `
@@ -81,7 +85,10 @@ uniform float uErupt;
 uniform vec4 uFire;
 uniform vec4 uTorch;
 uniform sampler2D uCanopy;
-#ifndef NO_SUN_SHADOW
+#if defined(NO_SUN_SHADOW) || defined(IS_VERTEX)
+#elif defined(SHADOW_MANUAL)
+uniform sampler2D uShadowMap;
+#else
 uniform sampler2DShadow uShadowMap;
 #endif
 uniform mat4 uShadowMat;
@@ -118,7 +125,7 @@ float shadowNear(vec3 p) {
 // How much sun reaches a point (1 = full sun, 0 = in a shadow): 2×2 filtered depth comparisons
 // (each one bilinear, so the shadow edges are soft with no stair steps).
 float sunShadowAt(vec3 p, vec3 n) {
-#ifdef NO_SUN_SHADOW
+#if defined(NO_SUN_SHADOW) || defined(IS_VERTEX)
   return 1.0;
 #else
   float k = shadowNear(p);
@@ -126,10 +133,23 @@ float sunShadowAt(vec3 p, vec3 n) {
   vec4 sc = uShadowMat * vec4(p + n * 0.08, 1.0);
   vec3 q = sc.xyz / sc.w * 0.5 + 0.5;
   if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0 || q.z > 1.0) return 1.0;
-  float z = q.z - 0.0015, st = uShadowTexel * 0.9;
+  float z = q.z - 0.0015;
+#if defined(SHADOW_MANUAL)
+  // By hand: the 4×4 texels around, weighted as three bilinear taps a texel apart would be.
+  vec2 tc = q.xy / uShadowTexel - 0.5, b = floor(tc), f = tc - b;
+  vec4 wx = vec4(1.0 - f.x, 1.0, 1.0, f.x), wy = vec4(1.0 - f.y, 1.0, 1.0, f.y);
+  float lit = 0.0;
+  for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+    vec2 uv = (b + vec2(float(i) - 0.5, float(j) - 0.5)) * uShadowTexel;
+    lit += wx[i] * wy[j] * step(z, texture(uShadowMap, uv).r);
+  }
+  return mix(1.0, lit / 9.0, k);
+#else
+  float st = uShadowTexel * 0.9;
   float lit = texture(uShadowMap, vec3(q.xy + vec2(-st, -st), z)) + texture(uShadowMap, vec3(q.xy + vec2(st, -st), z))
             + texture(uShadowMap, vec3(q.xy + vec2(-st, st), z)) + texture(uShadowMap, vec3(q.xy + vec2(st, st), z));
   return mix(1.0, lit * 0.25, k);
+#endif
 #endif
 }
 // Natural light: a soft wrapped sun with no band edge, a cool sky from above and a warm bounce

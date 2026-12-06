@@ -50,6 +50,12 @@ describe('landmarks', () => {
     expect(Math.abs(sampleHeight(hf, VOLCANO.x + r, VOLCANO.z) - VOLCANO.lavaLevel)).toBeLessThan(2.5);
   });
 
+  it('lets a jump clear the wreck barrels and crate, the fallen pillar and the low rocks of the pool', () => {
+    const low = L.colliders.filter((c) => c.h > 0);
+    expect(low.length).toBeGreaterThanOrEqual(8);
+    for (const c of low) { expect(c.h).toBeLessThan(1.3); expect(c.sea).toBe(false); }
+  });
+
   it('keeps a swimmer out of the sea stacks', () => {
     const stack = L.colliders.find((c) => c.sea && sampleHeight(hf, c.x, c.z) < -3);
     expect(stack).toBeTruthy();

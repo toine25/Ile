@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { snapCenter, shadowStrength } from '../src/world/sunShadow.js';
+import * as THREE from 'three';
+import { snapCenter, shadowStrength, createSunShadow } from '../src/world/sunShadow.js';
+import { U } from '../src/world/shading.js';
 import { QUALITY } from '../src/config.js';
 
 const sun = [-0.6, 0.6, 0.5];
@@ -25,5 +27,15 @@ describe('sun shadow', () => {
     expect(shadowStrength([0.84, 0.82, 0.77], 0)).toBe(1);
     expect(shadowStrength([0.1, 0.12, 0.14], 1)).toBe(0);
     expect(shadowStrength([0.5, 0.3, 0.2], 0)).toBeCloseTo(0.7, 5);
+  });
+  it('compares in hardware, or keeps raw depths for the by-hand mode', () => {
+    const sh = createSunShadow({}, { size: 64, radius: 10 });
+    expect(U.uShadowMap.value.compareFunction).toBe(THREE.LessEqualCompare);
+    expect(U.uShadowMap.value.magFilter).toBe(THREE.LinearFilter);
+    sh.setLevel({ size: 64, radius: 10 }, true);
+    expect(U.uShadowMap.value.compareFunction).toBe(null);
+    expect([U.uShadowMap.value.minFilter, U.uShadowMap.value.magFilter]).toEqual([THREE.NearestFilter, THREE.NearestFilter]);
+    sh.dispose();
+    expect(U.uShadowMap.value).toBe(null);
   });
 });

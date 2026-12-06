@@ -82,11 +82,12 @@ export function createGpuNote(root) {
   const hide = () => el.classList.remove('on');
   el.addEventListener('pointerdown', (e) => { e.stopPropagation(); hide(); });
   return {
-    /** again: the simpler look was already on and the problem goes on. */
-    show(problem, again) {
-      el.querySelector('.gm').textContent = again
-        ? 'Le souci d’affichage continue sur cet appareil :'
-        : 'Souci d’affichage sur cet appareil : ombres du soleil coupées pour que l’île s’affiche.';
+    /** step: the shadow mode the game falls back to ('manual', 'off'), or null if none is left. */
+    show(problem, step) {
+      el.querySelector('.gm').textContent = {
+        manual: 'Souci d’affichage sur cet appareil : ombres du soleil passées en mode compatible.',
+        off: 'Souci d’affichage sur cet appareil : ombres du soleil coupées pour que l’île s’affiche.',
+      }[step] || 'Le souci d’affichage continue sur cet appareil :';
       el.querySelector('.gd').textContent = problem.detail || problem.kind;
       el.classList.add('on');
       clearTimeout(timer);

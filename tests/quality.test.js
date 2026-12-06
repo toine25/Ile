@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { createQualityMonitor } from '../src/game/quality.js';
+import { QUALITY } from '../src/config.js';
 
 const run = (mon, fps, seconds) => { for (let t = 0; t < seconds; t += 1 / fps) mon.sample(1 / fps); };
 
@@ -29,5 +31,30 @@ describe('quality monitor', () => {
     for (let i = 0; i < 20; i++) mon.sample(2.0);
     run(mon, 60, 2);
     expect(changes).toEqual([]);
+  });
+
+  it('holds the top level as long as it stays above about 32 fps (beauty first, user 6 Dec)', () => {
+    const changes = [];
+    const mon = createQualityMonitor('haut', (l) => changes.push(l));
+    run(mon, 35, 20);
+    expect(changes).toEqual([]);
+    run(mon, 28, 6);
+    expect(changes).toEqual(['moyen']);
+  });
+});
+
+describe('top quality', () => {
+  it('is where the game starts', () => {
+    const main = readFileSync('src/main.js', 'utf8');
+    expect(main).toContain("createQualityMonitor('haut', applyQuality)");
+    expect(main).toMatch(/applyQuality\(monitor\.level\)/);
+  });
+  it('is sharper and sees the plants further than before', () => {
+    expect(QUALITY.haut.pixelRatio).toBeGreaterThanOrEqual(2.5);
+    expect(QUALITY.haut.grassRadius).toBeGreaterThanOrEqual(64);
+    expect(QUALITY.haut.lodMul).toBeGreaterThanOrEqual(1.8);
+  });
+  it('keeps the same island whatever the level (saves name plants by their place in the list)', () => {
+    expect(readFileSync('src/main.js', 'utf8')).toContain('scatter(SEED, QUALITY.moyen.densityMul');
   });
 });

@@ -309,6 +309,11 @@ export function partsOf(type) {
 }
 
 /** Floor height of a building's surfaces at its local point (lx, lz), or -Infinity. */
+// Low buildings a jump clears (height of their top, m) and stands on; the camp fire only to jump over.
+// The others (shelter, cabin, houses, tower) are too tall.
+export const LOW = { cloture: 1.1, banc: 0.55, etabli: 0.95, puits: 1.0, potager: 0.4, feu: 0.6, torche: 1.3 };
+const SOFT = new Set(['feu', 'torche']);
+
 export function localFloor(floors, lx, lz) {
   let y = -Infinity;
   for (const f of floors) {
@@ -405,7 +410,8 @@ export function createStructures(colliders, saved = []) {
       return mesh;
     });
     s.group = g;
-    s.circles = P.colliders.map((c) => ({ ...toWorld(s, c.x, c.z), r: c.r, structure: true }));
+    const h = LOW[s.type];
+    s.circles = P.colliders.map((c) => ({ ...toWorld(s, c.x, c.z), r: c.r, structure: true, ...(h ? { h, ...(SOFT.has(s.type) ? { soft: true } : {}) } : {}) }));
     for (const c of s.circles) colliders.add(c);
     s.pop = 0;
     group.add(g);

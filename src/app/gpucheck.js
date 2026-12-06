@@ -15,10 +15,13 @@ export function createGpuCheck(renderer, onProblem) {
   renderer.debug.onShaderError = (g, program, vs, fs) => {
     const log = [g.getProgramInfoLog(program), g.getShaderInfoLog(vs), g.getShaderInfoLog(fs)]
       .map((s) => (s || '').trim()).filter(Boolean).join(' | ');
+    console.error('THREE.WebGLProgram: Shader Error', log);
     const src = (g.getShaderSource(fs) || '') + (g.getShaderSource(vs) || '');
     report({ kind: 'shader', detail: log.slice(0, 400) || 'link failed', sunShadow: src.includes('sunShadowAt(') });
   };
   return {
+    /** Forget the problems heard so far: after a change of look, the same failure counts again. */
+    reset() { seen.clear(); },
     /** Once per frame: looks for errors every 30 frames for the first minute, then every 10 s. */
     poll() {
       frames++;

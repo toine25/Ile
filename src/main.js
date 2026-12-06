@@ -4,13 +4,13 @@ import { buildHeightfield, sampleHeight, findSpawn, biomeAt } from './world/terr
 import { createTerrainMesh } from './world/terrainMesh.js';
 import { createSky, skyState, applySkyToUniforms } from './world/sky.js';
 import { createDayCycle } from './game/daycycle.js';
-import { U, SAFE, setSafeShadows } from './world/shading.js';
+import { U, SAFE, setShadowMode, nextShadowMode } from './world/shading.js';
 import { createSunShadow } from './world/sunShadow.js';
 import { createPost } from './world/post.js';
 import { createFootMap } from './world/feet.js';
 import { windStrength, windGust } from './world/wind.js';
 import { createOcean, makeHeightTexture, waveHeightAt } from './world/ocean.js';
-import { createPlayerState, stepPlayer } from './player/movement.js';
+import { createPlayerState, stepPlayer, surfaceAt } from './player/movement.js';
 import { createPlayerModel } from './player/model.js';
 import { createTraces } from './player/traces.js';
 import { createFollowCamera } from './player/camera.js';
@@ -73,11 +73,12 @@ async function init() {
   const ocean = createOcean(hf, heightTex, quality.oceanRes);
   scene.add(ocean.mesh);
   await setLoad('Les forêts poussent…', 0.6);
-  const items = scatter(SEED, quality.densityMul, (x, z) => sampleHeight(hf, x, z));
+  // The same island at every level: saves name the plants by their place in this list.
+  const items = scatter(SEED, QUALITY.moyen.densityMul, (x, z) => sampleHeight(hf, x, z));
   const vegetation = createVegetation(items, hf, quality);
   const canopy = createCanopyMap(items);
   U.uCanopy.value = canopy.tex;
-  const colliders = buildColliders(items);
+  const colliders = buildColliders(items, (x, z) => sampleHeight(hf, x, z));
   const feet = createFootMap(items);
   scene.add(vegetation.group);
   await setLoad('Les herbes ondulent…', 0.85);
@@ -142,17 +143,32 @@ async function init() {
   let level = 'moyen';
   const post = createPost(renderer, scene, camera, level);
   // A device that cannot draw part of the look (an iPhone showed only the sky and the sea: no ground,
-  // explorer or plants) gets its shaders rebuilt without the sun shadows, and a note saying why.
+  // explorer or plants) steps the sun shadows down, hardware → by hand → none, with a note saying why.
+  // The mode it settles on is kept for the next launch (the key changes with the shadow code).
   const gpuNote = createGpuNote($('app'));
+  const SHADOW_KEY = 'ile-ombres-v2';
+  const shadowLevel = () => (SAFE.shadow === 'off' ? null : quality.shadow);
+  function useShadowMode(mode) {
+    setShadowMode(mode);
+    sunShadow.setLevel(shadowLevel(), SAFE.shadow === 'manual');
+  }
   function gpuProblem(p) {
-    gpuNote.show(p, SAFE.noSunShadow);
-    if (SAFE.noSunShadow) return;
-    setSafeShadows(true);
-    sunShadow.setLevel(null);
+    const next = nextShadowMode(SAFE.shadow);
+    gpuNote.show(p, next);
+    if (!next) return;
+    useShadowMode(next);
+    gpu.reset();
+    try { localStorage.setItem(SHADOW_KEY, next); } catch (e) { /* no storage: tried again next time */ }
   }
   const gpu = createGpuCheck(renderer, gpuProblem);
-  // ?sansombres: the same simpler look from the start, to compare on a device by hand.
-  if (params.has('sansombres')) { setSafeShadows(true); sunShadow.setLevel(null); }
+  {
+    // ?ombres=normal|manuel|aucune (or ?sansombres) tries a mode by hand; normal forgets the kept one.
+    const asked = params.has('sansombres') ? 'off' : { normal: 'hw', manuel: 'manual', aucune: 'off' }[params.get('ombres')];
+    let kept = null;
+    try { if (asked === 'hw') localStorage.removeItem(SHADOW_KEY); kept = localStorage.getItem(SHADOW_KEY); } catch (e) { /* no storage */ }
+    const mode = asked || kept;
+    if (mode && mode !== 'hw') useShadowMode(mode);
+  }
   const traces = createTraces(scene, env, (x, z) => { const g = env.height(x, z); return g > 0.05 && biomeAt(x, z, g) === 'plage'; });
   // Sound: starts with the first touch (iOS rule), follows the explorer, can be switched off.
   const audio = createAudio({ on: !(saved && saved.settings && saved.settings.sound === false) });
@@ -188,7 +204,8 @@ async function init() {
       gust: windGust(px, pz, U.uTime.value, [U.uWind.value.x, U.uWind.value.y], U.uWindK.value),
     };
   }
-  const animCtx = { ground: env.height, water: (x, z) => env.wave(x, z, env.t), t: 0, look: null };
+  // Feet and shadow rest on what the explorer stands on: the ground, or the top of a rock or a trunk.
+  const animCtx = { ground: (x, z) => surfaceAt(env, x, z, player.pos[1]), water: (x, z) => env.wave(x, z, env.t), t: 0, look: null };
   // The explorer glances at the closest animal in front of them.
   let lookT = 0;
   function pickLook() {
@@ -402,11 +419,13 @@ async function init() {
     ocean.setResolution(quality.oceanRes);
     grass.setQuality(quality);
     vegetation.setQuality(quality);
-    sunShadow.setLevel(SAFE.noSunShadow ? null : quality.shadow);
+    sunShadow.setLevel(shadowLevel(), SAFE.shadow === 'manual');
     U.uLeafFx.value = quality.leafFx;
     shadowKeep();
   }
-  const monitor = createQualityMonitor('moyen', applyQuality);
+  // The game starts at the top level and only steps down if the picture gets choppy.
+  const monitor = createQualityMonitor('haut', applyQuality);
+  applyQuality(monitor.level);
 
   // Hidden frame-rate readout: triple-tap the top-left corner.
   let taps = [];
@@ -617,7 +636,7 @@ async function init() {
     ready: true,
     hf, day, player, follow, monitor, minimap, colliders, view, setMap, fauna, landmarks, disc, journal, toasts, save, model, traces, input, audio, vegetation, items, renderer, canopy, volcanoFx,
     inv, surv, play, structs, res, bag, fire, openBag, hunt, groundAt: ground, sunShadow, post,
-    applyQuality, gpuProblem, gpuNote,
+    applyQuality, gpuProblem, gpuNote, SAFE,
     setView(v) {
       free.track = v.track ? { id: v.track, off: v.off || [6, 2.5, 6] } : null;
       if (v.track) free.on = true;

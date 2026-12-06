@@ -3,7 +3,7 @@ import { QUALITY_ORDER } from '../config.js';
 
 const WINDOW = 4;      // seconds averaged
 const WARMUP = 0.5;    // ignored after a change (shader compiles, buffer uploads)
-const MIN_FPS = 40;
+const MIN_FPS = 32;   // beauty first (user, 6 Dec: « tout au maximum »): only a choppy picture steps down
 
 export function createQualityMonitor(level, onChange) {
   let time = 0, frames = 0, warm = WARMUP;

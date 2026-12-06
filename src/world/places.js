@@ -22,7 +22,8 @@ export class Kit {
     (thin ? this.thin : this.solid).push(g);
     return g;
   }
-  block(x, z, r, sea = false) { this.colliders.push({ x, z, r, sea }); }
+  /** A solid circle; h: the top's height above the ground for what a jump clears (none: too tall). */
+  block(x, z, r, sea = false, h = 0) { this.colliders.push(h > 0 ? { x, z, r, sea, h } : { x, z, r, sea }); }
   build(mats) {
     const group = new THREE.Group();
     if (this.solid.length) group.add(new THREE.Mesh(tintNoise(merge(this.solid), 0.07, 7), mats.solid));
@@ -111,7 +112,7 @@ export function buildCascade(kit, H, pool, lip) {
     const rr = pool.r + 1.6 + kit.rand() * 1.2, x = pool.x + Math.cos(a) * rr, z = pool.z + Math.sin(a) * rr;
     const s = 0.7 + kit.rand() * 0.9;
     rock(kit, H, x, z, s, k % 2 ? 0x7d8274 : 0x6b7466, 0.7, 0.4);
-    if (s > 1) kit.block(x, z, s * 0.9);
+    if (s > 1) kit.block(x, z, s * 0.9, false, s * 0.45);
   }
   // Mossy bank stones along the waterline hide the jagged edge of the terrain grid.
   kit.add(ring(pool.r + 0.15, 0.6, 40), 0x5f7052, pool.x, pool.level - 0.05, pool.z, 0, Math.PI / 2, 0, 1, 1, 0.45);
@@ -269,7 +270,7 @@ export function buildRuines(kit, H, t, yaw) {
   kit.add(cyl(0.42, 0.42, 2.6, 10), stone, fx, fy + 0.3, fz, yaw + 0.3, 0, Math.PI / 2);
   const [gx, gz] = W(9.2, 0.6);
   kit.add(cyl(0.42, 0.42, 1.8, 10), dark, gx, H(gx, gz) + 0.3, gz, yaw + 0.8, 0, Math.PI / 2 - 0.1);
-  kit.block(fx, fz, 1.1); kit.block(gx, gz, 0.8);
+  kit.block(fx, fz, 1.1, false, 0.8); kit.block(gx, gz, 0.8, false, 0.75);
   // The altar on top.
   const top = t.level + RUIN_STEP * 3;
   kit.add(box(1.6, 0.9, 1.0), dark, t.x, top + 0.45, t.z, yaw);
@@ -347,11 +348,11 @@ export function buildEpave(kit, H, e) {
     const bx = cx + ax * f + Math.cos(yaw) * side, bz = cz + az * f - Math.sin(yaw) * side, by = H(bx, bz);
     kit.add(cyl(0.42, 0.42, 1.1, 10), 0x7a5536, bx, by + (lying ? 0.38 : 0.5), bz, kit.rand() * TAU, 0, lying ? Math.PI / 2 : 0);
     kit.add(cyl(0.45, 0.45, 0.08, 10), 0x3d3a36, bx, by + (lying ? 0.38 : 0.75), bz, 0, 0, lying ? Math.PI / 2 : 0);
-    kit.block(bx, bz, 0.6);
+    kit.block(bx, bz, 0.6, false, lying ? 0.85 : 1.1);
   }
   const kx = cx + ax * -4 + Math.cos(yaw) * -4, kz = cz + az * -4 - Math.sin(yaw) * -4;
   kit.add(box(1.1, 0.8, 0.9), 0x8f6b45, kx, H(kx, kz) + 0.32, kz, 0.4, 0, 0.12);
-  kit.block(kx, kz, 0.7);
+  kit.block(kx, kz, 0.7, false, 0.8);
   for (let f = -6; f <= 6; f += 3) kit.block(cx + ax * f, cz + az * f, 2.1 * Math.sqrt(1 - (f / 8) ** 2));
 }
 
