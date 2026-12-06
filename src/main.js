@@ -475,6 +475,7 @@ async function init() {
     day.update(dt);
     const s = skyState(day.tod);
     applySkyToUniforms(s);
+    post.setNight(s.night);
     U.uTime.value = t;
     U.uWindK.value = windStrength(t);
 

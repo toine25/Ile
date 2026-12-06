@@ -54,6 +54,14 @@ describe('top quality', () => {
     expect(QUALITY.haut.grassRadius).toBeGreaterThanOrEqual(64);
     expect(QUALITY.haut.lodMul).toBeGreaterThanOrEqual(1.8);
   });
+  it('draws every pixel of the screen at the top level, and stays sharp when it steps down (user 6 Dec: « 1080p minimum »)', () => {
+    // An iPhone 13 has 3 screen pixels per CSS pixel: 3 is its full resolution (about as many pixels as
+    // 1080p in the browser window, more in full screen). A step down lowers the grass and the
+    // distances first, the sharpness only a little.
+    expect(QUALITY.haut.pixelRatio).toBe(3);
+    expect(QUALITY.moyen.pixelRatio).toBeGreaterThanOrEqual(2.5);
+    expect(QUALITY.bas.pixelRatio).toBeGreaterThanOrEqual(2);
+  });
   it('keeps the same island whatever the level (saves name plants by their place in the list)', () => {
     expect(readFileSync('src/main.js', 'utf8')).toContain('scatter(SEED, QUALITY.moyen.densityMul');
   });

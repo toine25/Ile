@@ -14,6 +14,20 @@ describe('skyState', () => {
     expect(s.skyHorizon[0]).toBeGreaterThan(s.skyHorizon[2]);
   });
 
+  it('the night is moonlit: light enough to see the island, still far darker than the day', () => {
+    const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    // Light on ground facing up: the sky's ambient plus the key light (sun or moon).
+    const onGround = (t) => { const s = skyState(t); return lum(s.ambient) + s.sunIntensity * lum(s.sunColor) * Math.max(0, s.lightDir[1]); };
+    const day = onGround(0.5);
+    for (const t of [0, 0.1, 0.19, 0.86, 0.95]) {
+      expect(onGround(t), `t ${t}`).toBeGreaterThan(0.6);
+      expect(onGround(t), `t ${t}`).toBeLessThan(0.4 * day);
+      // Moonlight is cool: more blue than red.
+      const s = skyState(t);
+      expect(s.sunColor[2]).toBeGreaterThan(s.sunColor[0]);
+    }
+  });
+
   it('stars show at night only', () => {
     expect(skyState(0).starAlpha).toBeCloseTo(1, 2);
     expect(skyState(0.5).starAlpha).toBeCloseTo(0, 2);

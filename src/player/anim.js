@@ -529,7 +529,8 @@ export function createAnimator(rig, root) {
     if (act) {
       act.t += dt;
       const def = act.def;
-      const fin = def.loop ? (act.cancel ? 1 - smooth(0, 0.5, act.t - act.cancelAt) : 0) : smooth(def.dur - 0.3, def.dur, act.t);
+      // A loop that was stopped fades out over half a second, then ends.
+      const fin = def.loop ? (act.cancel ? smooth(0, 0.5, act.t - act.cancelAt) : 0) : smooth(def.dur - 0.3, def.dur, act.t);
       const w = smooth(0, 0.3, act.t) * (1 - fin);
       act.w = w;
       zero(EA);

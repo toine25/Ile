@@ -218,6 +218,25 @@ describe('actions', () => {
     for (let i = 0; i < dur * 60; i++) { model.animate(st, 1 / 60, { ground: () => 2, water: () => -10, t: i / 60, look: null }); low = Math.min(low, wp(model, 'middle1R').y); }
     expect(low).toBeLessThan(2.2);
   });
+  it('stands back up after sitting or sleeping: the pose fades out and ends', () => {
+    for (const a of ['seat', 'sit', 'sleep']) {
+      const model = createPlayerModel();
+      const st = { pos: [0, 2, 0], vel: [0, 0, 0], yaw: 0, mode: 'walk', speed: 0 };
+      const ctx = { ground: () => 2, water: () => -10, t: 0, look: null };
+      const hipsY = () => wp(model, 'hips').y;
+      for (let i = 0; i < 60; i++) model.animate(st, 1 / 60, ctx);
+      const standing = hipsY();
+      model.act(a);
+      for (let i = 0; i < 180; i++) model.animate(st, 1 / 60, ctx);
+      const down = hipsY();
+      expect(down, a).toBeLessThan(standing - 0.2);
+      model.cancel();
+      expect(model.busy, a).toBe(false);
+      for (let i = 0; i < 60; i++) model.animate(st, 1 / 60, ctx);
+      expect(model.action, a).toBe(null);
+      expect(Math.abs(hipsY() - standing), a).toBeLessThan(0.03); // breathing aside
+    }
+  });
   it('knows every survival gesture', () => {
     const model = createPlayerModel();
     for (const a of ['pick', 'reach', 'chop', 'drink', 'eat', 'build', 'sit', 'sleep', 'shake', 'craft']) expect(model.act(a), a).toBeGreaterThan(0);

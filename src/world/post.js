@@ -10,6 +10,16 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 /** The look chosen on the prototype (« façon Wuthering Waves »). */
 export const GRADE = { sharpen: 1.6, saturation: 1.3, contrast: 1.32, shadows: [-0.025, 0.0, 0.05], highlights: [0.06, 0.028, -0.045], vignette: 0.55 };
 export const BLOOM = { strength: 0.42, radius: 0.45, threshold: 1.0 };
+/** At night the eyes get used to the dark: more exposure, a softer contrast, lighter corners, and the
+ * colours fade as they do for the eye. */
+export const NIGHT_GRADE = { exposure: 1.45, contrast: 1.05, vignette: 0.8, saturation: 0.72 };
+const mix = (a, b, t) => a + (b - a) * t;
+/** The grade for a night amount (0 day … 1 deep night). */
+export function gradeAt(night) {
+  const t = Math.min(1, Math.max(0, night));
+  if (t === 0) return { exposure: 1, contrast: GRADE.contrast, vignette: GRADE.vignette, saturation: GRADE.saturation };
+  return { exposure: mix(1, NIGHT_GRADE.exposure, t), contrast: mix(GRADE.contrast, NIGHT_GRADE.contrast, t), vignette: mix(GRADE.vignette, NIGHT_GRADE.vignette, t), saturation: mix(GRADE.saturation, NIGHT_GRADE.saturation, t) };
+}
 
 /** 'direct' (no float targets), 'grade' (bas) or 'bloom+grade' (moyen, haut). */
 export function postMode(levelName, caps) {
@@ -20,7 +30,7 @@ export function postMode(levelName, caps) {
 const GRADE_FS = /* glsl */ `
 uniform sampler2D tDiffuse;
 uniform vec2 uRes;
-uniform float uSharp, uSat, uCon, uVig;
+uniform float uSharp, uSat, uCon, uVig, uExpo;
 uniform vec3 uLo, uHi;
 varying vec2 vUv;
 vec3 shoulder(vec3 c) {
@@ -35,7 +45,7 @@ void main() {
     + texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb + texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb) * 0.25;
   c += (c - b) * uSharp;
 #endif
-  c = max(c, 0.0);
+  c = max(c, 0.0) * uExpo;
   float l = dot(c, vec3(0.299, 0.587, 0.114));
   c = mix(vec3(l), c, uSat);
   // Contrast as a soft S around mid-grey: slope uCon in the middle, black and white stay put, so
@@ -88,6 +98,7 @@ export function createPost(renderer, scene, camera, levelName) {
         uLo: { value: new THREE.Vector3(...GRADE.shadows) },
         uHi: { value: new THREE.Vector3(...GRADE.highlights) },
         uVig: { value: GRADE.vignette },
+        uExpo: { value: 1 },
       },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: GRADE_FS,
@@ -119,5 +130,11 @@ export function createPost(renderer, scene, camera, levelName) {
       grade.uniforms.uRes.value.set(Math.round(w * dpr), Math.round(h * dpr));
     },
     setLevel,
+    /** The night amount (0 day … 1 deep night): the grade follows the eyes getting used to it. */
+    setNight(night) {
+      if (!grade) return;
+      const g = gradeAt(night), u = grade.uniforms;
+      u.uExpo.value = g.exposure; u.uCon.value = g.contrast; u.uVig.value = g.vignette; u.uSat.value = g.saturation;
+    },
   };
 }
