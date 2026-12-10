@@ -1,9 +1,10 @@
 // Publish the game to GitHub Pages: build, then force-push dist/ (with .nojekyll) as the only
 // commit of the gh-pages branch of the repository's origin. The site is
-// https://<owner>.github.io/<repo>/ — the home-screen app updates itself from there.
+// https://<owner>.github.io/<repo>/ — the home-screen app updates itself from there. The Android
+// app (android/build/ile.apk, if built) goes along as ile.apk.
 //   npm run pages
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -15,6 +16,8 @@ const source = run('git', ['rev-parse', '--short', 'HEAD']);
 const dir = mkdtempSync(join(tmpdir(), 'ile-pages-'));
 try {
   cpSync('dist', dir, { recursive: true });
+  // The Android app, when it has been built (android/build.sh): downloaded from the site to install.
+  if (existsSync('android/build/ile.apk')) cpSync('android/build/ile.apk', join(dir, 'ile.apk'));
   writeFileSync(join(dir, '.nojekyll'), '');
   const git = (...a) => run('git', ['-c', 'user.name=Claude', '-c', 'user.email=noreply@anthropic.com', ...a], dir);
   git('init', '-q', '-b', 'gh-pages');
